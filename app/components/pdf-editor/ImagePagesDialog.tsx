@@ -11,9 +11,12 @@ export interface PickedImage {
 }
 
 export type PageSize = "a4" | "letter" | "fit";
+export type PageOrientation = "portrait" | "landscape";
 export interface ImagePageOptions {
   size: PageSize;
   margin: number;
+  /** One orientation for every page, so they all stay the same size. */
+  orientation: PageOrientation;
 }
 
 let seq = 0;
@@ -83,6 +86,7 @@ export function ImagePagesDialog({
   const [items, setItems] = useState<PickedImage[]>([]);
   const [size, setSize] = useState<PageSize>("a4");
   const [margin, setMargin] = useState(18);
+  const [orientation, setOrientation] = useState<PageOrientation>("portrait");
   const [busy, setBusy] = useState(initial.length > 0);
   const [error, setError] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -154,7 +158,18 @@ export function ImagePagesDialog({
               <button key={label} type="button" className={chip(margin === v)} onClick={() => setMargin(v as number)}>{label}</button>
             ))}
           </div>
-          {size !== "fit" && <span className="text-neutral-400">Wide images get a landscape page.</span>}
+          {size !== "fit" && (
+            <div className="flex items-center gap-1.5">
+              Orientation
+              <button type="button" className={chip(orientation === "portrait")} onClick={() => setOrientation("portrait")}>Portrait</button>
+              <button type="button" className={chip(orientation === "landscape")} onClick={() => setOrientation("landscape")}>Landscape</button>
+            </div>
+          )}
+          {size !== "fit" ? (
+            <span className="text-neutral-400">Every page is the same size; images are scaled to fit.</span>
+          ) : (
+            <span className="text-neutral-400">Each page takes its image&apos;s shape, so sizes will differ.</span>
+          )}
           <button type="button" className="ml-auto text-xs text-neutral-500 hover:text-neutral-900 hover:underline" onClick={sortByName} disabled={items.length < 2}>Sort by file name</button>
         </div>
 
@@ -221,7 +236,7 @@ export function ImagePagesDialog({
             <button
               type="button"
               disabled={!items.length || busy}
-              onClick={() => onMake(items, { size, margin })}
+              onClick={() => onMake(items, { size, margin, orientation })}
               className="rounded-md bg-neutral-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:bg-neutral-400"
             >
               {appending ? "Add pages" : "Make PDF"}

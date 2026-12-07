@@ -219,7 +219,7 @@ export function PdfEditor() {
   }
 
   /** Each picked image on a page of its own, in the order they were arranged. */
-  function makeImagePages(images: PickedImage[], { size, margin }: ImagePageOptions) {
+  function makeImagePages(images: PickedImage[], { size, margin, orientation }: ImagePageOptions) {
     const paper: Record<"a4" | "letter", [number, number]> = { a4: [595.28, 841.89], letter: [612, 792] };
     const pages: PageRef[] = [];
     const objects: EditObj[] = [];
@@ -233,7 +233,8 @@ export function PdfEditor() {
         H = img.h * k + 2 * margin;
       } else {
         const [a, b] = paper[size];
-        [W, H] = img.w > img.h ? [b, a] : [a, b];
+        // Same page size for every image, whatever its shape; the image is scaled to fit.
+        [W, H] = orientation === "landscape" ? [b, a] : [a, b];
       }
       const page = blankPage(W, H);
       const box = { w: W - 2 * margin, h: H - 2 * margin };

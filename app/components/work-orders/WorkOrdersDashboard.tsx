@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getServerSnapshot, getSnapshot, removeWorkOrder, subscribe, upsertWorkOrder } from "../../lib/store";
 import {
   WORK_ORDER_STATUSES,
@@ -12,6 +12,7 @@ import {
   nextWorkOrderNumber,
   sampleWorkOrder,
 } from "../../lib/work-orders";
+import { readWorkOrderPdf } from "../../lib/work-order-import";
 import { useAuth } from "../AuthProvider";
 import { SiteHeader } from "../SiteHeader";
 import { WorkOrderEditor } from "./WorkOrderEditor";
@@ -41,6 +42,9 @@ export function WorkOrdersDashboard() {
   const [open, setOpen] = useState<Open>({ kind: "none" });
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<WorkOrderStatus | "all">("all");
+  const [reading, setReading] = useState(false);
+  const [uploadProblem, setUploadProblem] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const ready = state !== null;
@@ -61,6 +65,31 @@ export function WorkOrdersDashboard() {
   function handleSave(draft: WorkOrderDraft, id: string | null) {
     const savedId = upsertWorkOrder(draft, id);
     setOpen((prev) => (prev.kind === "sheet" ? { ...prev, order: { ...draft, id: savedId }, draft } : prev));
+  }
+
+  /** Opens the uploaded PDF as a new, unsaved work order to check and save. */
+  async function uploadPdf(file: File) {
+    setUploadProblem(null);
+    setReading(true);
+    try {
+      const draft = await readWorkOrderPdf(file, nextWorkOrderNumber(orders));
+      const same = orders.find(
+        (o) =>
+          o.clientName.trim().toLowerCase() === draft.clientName.trim().toLowerCase() &&
+          o.issueDate.trim() === draft.issueDate.trim(),
+      );
+      if (
+        same &&
+        !window.confirm(`${same.number} is already a ${same.clientName} work order issued ${same.issueDate}. Add this PDF as another one?`)
+      ) {
+        return;
+      }
+      openDraft(draft);
+    } catch (err) {
+      setUploadProblem(err instanceof Error ? err.message : "That PDF could not be read.");
+    } finally {
+      setReading(false);
+    }
   }
 
   function handleDelete(order: WorkOrder) {
@@ -85,16 +114,40 @@ export function WorkOrdersDashboard() {
         subtitle="Work orders clients issue to Flybit for a show — typed on the page, saved here, downloaded as PDF."
         actions={
           canCreate && (
-            <button
-              type="button"
-              onClick={() => openDraft(emptyWorkOrder(nextWorkOrderNumber(orders)))}
-              className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-neutral-800"
-            >
-              + New work order
-            </button>
+            <>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void uploadPdf(file);
+                }}
+              />
+              <button
+                type="button"
+                disabled={!ready || reading}
+                title="Read a work order PDF in this layout into an editable work order"
+                onClick={() => fileInput.current?.click()}
+                className="rounded-md bg-neutral-100 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-200 disabled:opacity-50"
+              >
+                {reading ? "Reading PDF…" : "Upload PDF"}
+              </button>
+              <button
+                type="button"
+                onClick={() => openDraft(emptyWorkOrder(nextWorkOrderNumber(orders)))}
+                className="rounded-md bg-neutral-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+              >
+                + New work order
+              </button>
+            </>
           )
         }
       />
+
+      {uploadProblem && <div className="rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{uploadProblem}</div>}
 
       {!ready ? (
         <div className="card flex h-24 items-center justify-center text-sm text-neutral-500">Loading work orders from Firebase…</div>
@@ -140,7 +193,7 @@ export function WorkOrdersDashboard() {
                 <p className="text-sm font-medium text-neutral-900">{orders.length === 0 ? "No work orders yet" : "Nothing matches that"}</p>
                 <p className="text-sm text-neutral-500">
                   {orders.length === 0
-                    ? "“+ New work order” opens the layout; “Fill from a show” fills in the event for you."
+                    ? "“+ New work order” opens the layout, “Upload PDF” reads one you already have, and “Fill from a show” fills in the event."
                     : "Clear the search, or pick another status."}
                 </p>
               </div>
