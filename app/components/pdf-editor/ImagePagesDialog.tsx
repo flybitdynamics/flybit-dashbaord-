@@ -10,13 +10,26 @@ export interface PickedImage {
   h: number;
 }
 
-export type PageSize = "a4" | "letter" | "fit";
+export type PageSize = "a4" | "letter";
 export type PageOrientation = "portrait" | "landscape";
 export interface ImagePageOptions {
   size: PageSize;
   margin: number;
   /** One orientation for every page, so they all stay the same size. */
   orientation: PageOrientation;
+}
+
+export const PAPER: Record<PageSize, [number, number]> = { a4: [595.28, 841.89], letter: [612, 792] };
+
+/** "A4 portrait", "Letter landscape", or the size in mm for anything else. */
+export function describeSize(w: number, h: number): string {
+  const orient = w > h ? "landscape" : "portrait";
+  const [a, b] = w > h ? [h, w] : [w, h];
+  for (const [name, [pw, ph]] of [["A4", PAPER.a4], ["Letter", PAPER.letter]] as const) {
+    if (Math.abs(a - pw) < 2 && Math.abs(b - ph) < 2) return `${name} ${orient}`;
+  }
+  const mm = (pt: number) => Math.round((pt / 72) * 25.4);
+  return `${mm(w)} × ${mm(h)} mm`;
 }
 
 let seq = 0;
@@ -74,11 +87,14 @@ async function rotateImage(p: PickedImage): Promise<PickedImage> {
 /** Pick several images, put them in order, and each becomes a page. */
 export function ImagePagesDialog({
   appending,
+  matchSize,
   initial,
   onCancel,
   onMake,
 }: {
   appending: boolean;
+  /** Page size of the open document; new pages use it so every page matches. */
+  matchSize?: { w: number; h: number };
   initial: File[];
   onCancel: () => void;
   onMake: (images: PickedImage[], options: ImagePageOptions) => void;
@@ -146,30 +162,31 @@ export function ImagePagesDialog({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-neutral-100 px-5 py-2.5 text-xs text-neutral-600">
-          <div className="flex items-center gap-1.5">
-            Page size
-            <button type="button" className={chip(size === "a4")} onClick={() => setSize("a4")}>A4</button>
-            <button type="button" className={chip(size === "letter")} onClick={() => setSize("letter")}>Letter</button>
-            <button type="button" className={chip(size === "fit")} onClick={() => setSize("fit")}>Same as image</button>
-          </div>
+          {matchSize ? (
+            <span>
+              Page size <span className="font-medium text-neutral-900">{describeSize(matchSize.w, matchSize.h)}</span>, the same as the pages already in this PDF
+            </span>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5">
+                Page size
+                <button type="button" className={chip(size === "a4")} onClick={() => setSize("a4")}>A4</button>
+                <button type="button" className={chip(size === "letter")} onClick={() => setSize("letter")}>Letter</button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                Orientation
+                <button type="button" className={chip(orientation === "portrait")} onClick={() => setOrientation("portrait")}>Portrait</button>
+                <button type="button" className={chip(orientation === "landscape")} onClick={() => setOrientation("landscape")}>Landscape</button>
+              </div>
+            </>
+          )}
           <div className="flex items-center gap-1.5">
             Margin
             {[["None", 0], ["Small", 18], ["Large", 42]].map(([label, v]) => (
               <button key={label} type="button" className={chip(margin === v)} onClick={() => setMargin(v as number)}>{label}</button>
             ))}
           </div>
-          {size !== "fit" && (
-            <div className="flex items-center gap-1.5">
-              Orientation
-              <button type="button" className={chip(orientation === "portrait")} onClick={() => setOrientation("portrait")}>Portrait</button>
-              <button type="button" className={chip(orientation === "landscape")} onClick={() => setOrientation("landscape")}>Landscape</button>
-            </div>
-          )}
-          {size !== "fit" ? (
-            <span className="text-neutral-400">Every page is the same size; images are scaled to fit.</span>
-          ) : (
-            <span className="text-neutral-400">Each page takes its image&apos;s shape, so sizes will differ.</span>
-          )}
+          <span className="text-neutral-400">Every page is the same size; each image is scaled to fit inside it.</span>
           <button type="button" className="ml-auto text-xs text-neutral-500 hover:text-neutral-900 hover:underline" onClick={sortByName} disabled={items.length < 2}>Sort by file name</button>
         </div>
 

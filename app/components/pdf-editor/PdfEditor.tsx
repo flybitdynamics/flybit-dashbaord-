@@ -22,7 +22,7 @@ import {
   uid,
 } from "../../lib/pdf-editor/model";
 import { openPdf } from "../../lib/pdf-editor/pdfjs";
-import { ImagePageOptions, ImagePagesDialog, PickedImage, readImage } from "./ImagePagesDialog";
+import { ImagePageOptions, ImagePagesDialog, PAPER, PickedImage, readImage } from "./ImagePagesDialog";
 import { DownMode, PdfPage, pageRotation } from "./PdfPage";
 
 /* ---------- history ---------- */
@@ -218,24 +218,25 @@ export function PdfEditor() {
     dispatch({ t: "reset", doc: { pages: [p], objects: [] } });
   }
 
+  /** The size a page shows at, after its rotation. */
+  function shownSize(p: PageRef) {
+    return pageRotation(p) % 180 ? { w: p.h, h: p.w } : { w: p.w, h: p.h };
+  }
+
   /** Each picked image on a page of its own, in the order they were arranged. */
   function makeImagePages(images: PickedImage[], { size, margin, orientation }: ImagePageOptions) {
-    const paper: Record<"a4" | "letter", [number, number]> = { a4: [595.28, 841.89], letter: [612, 792] };
+    // Every page gets the same size, and pages added to an open PDF take the size of its pages.
+    let W: number;
+    let H: number;
+    if (loaded) {
+      ({ w: W, h: H } = shownSize(doc.pages[0]));
+    } else {
+      const [a, b] = PAPER[size];
+      [W, H] = orientation === "landscape" ? [b, a] : [a, b];
+    }
     const pages: PageRef[] = [];
     const objects: EditObj[] = [];
     for (const img of images) {
-      let W: number;
-      let H: number;
-      if (size === "fit") {
-        // Screen pixels to points, kept within A3 so phone photos stay a sensible size.
-        const k = Math.min(0.75, 1190 / Math.max(img.w, img.h));
-        W = img.w * k + 2 * margin;
-        H = img.h * k + 2 * margin;
-      } else {
-        const [a, b] = paper[size];
-        // Same page size for every image, whatever its shape; the image is scaled to fit.
-        [W, H] = orientation === "landscape" ? [b, a] : [a, b];
-      }
       const page = blankPage(W, H);
       const box = { w: W - 2 * margin, h: H - 2 * margin };
       const k = Math.min(box.w / img.w, box.h / img.h);
@@ -618,7 +619,7 @@ export function PdfEditor() {
             pages.splice(i, 1);
             return { pages, objects: d.objects.filter((o) => o.pageId !== id) };
           case "blank":
-            pages.splice(i + 1, 0, blankPage(p.w, p.h));
+            pages.splice(i + 1, 0, blankPage(shownSize(p).w, shownSize(p).h));
             return { ...d, pages };
           case "duplicate": {
             const copy = { ...p, id: uid("p") };
@@ -657,7 +658,7 @@ export function PdfEditor() {
       <input ref={addInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addPdf(f); }} />
       <input ref={imageInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void insertImage(f); }} />
       {imagePages && (
-        <ImagePagesDialog appending={imagePages.appending} initial={imagePages.files} onCancel={() => setImagePages(null)} onMake={makeImagePages} />
+        <ImagePagesDialog appending={imagePages.appending} matchSize={loaded ? shownSize(doc.pages[0]) : undefined} initial={imagePages.files} onCancel={() => setImagePages(null)} onMake={makeImagePages} />
       )}
     </>
   );
