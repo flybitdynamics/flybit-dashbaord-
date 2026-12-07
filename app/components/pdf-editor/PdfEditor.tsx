@@ -22,7 +22,7 @@ import {
   uid,
 } from "../../lib/pdf-editor/model";
 import { openPdf } from "../../lib/pdf-editor/pdfjs";
-import { ImagePageOptions, ImagePagesDialog, PAPER, PickedImage, readImage } from "./ImagePagesDialog";
+import { ImagePageOptions, ImagePagesDialog, PAPER, PickedImage, autoPageSize, readImage } from "./ImagePagesDialog";
 import { DownMode, PdfPage, pageRotation } from "./PdfPage";
 
 /* ---------- history ---------- */
@@ -224,25 +224,31 @@ export function PdfEditor() {
   }
 
   /** Each picked image on a page of its own, in the order they were arranged. */
-  function makeImagePages(images: PickedImage[], { size, margin, orientation }: ImagePageOptions) {
-    // Every page gets the same size, and pages added to an open PDF take the size of its pages.
-    let W: number;
-    let H: number;
-    if (loaded) {
-      ({ w: W, h: H } = shownSize(doc.pages[0]));
-    } else {
-      const [a, b] = PAPER[size];
-      [W, H] = orientation === "landscape" ? [b, a] : [a, b];
-    }
+  function makeImagePages(images: PickedImage[], { size, margin, orientation, fit, background }: ImagePageOptions) {
+    // A fixed size for every page (A4, Letter or the open PDF's), or "auto":
+    // each page follows its image's shape within a normal range.
+    const fixed: [number, number] | null =
+      size === "match" && loaded
+        ? [shownSize(doc.pages[0]).w, shownSize(doc.pages[0]).h]
+        : size === "a4" || size === "letter"
+          ? orientation === "landscape"
+            ? [PAPER[size][1], PAPER[size][0]]
+            : PAPER[size]
+          : null;
     const pages: PageRef[] = [];
     const objects: EditObj[] = [];
     for (const img of images) {
+      const [W, H] = fixed ?? autoPageSize(img.w, img.h);
       const page = blankPage(W, H);
       const box = { w: W - 2 * margin, h: H - 2 * margin };
-      const k = Math.min(box.w / img.w, box.h / img.h);
+      // Fill covers the whole page (what hangs over is clipped by the page); contain shows it all.
+      const k = fit === "fill" ? Math.max(W / img.w, H / img.h) : Math.min(box.w / img.w, box.h / img.h);
       const w = img.w * k;
       const h = img.h * k;
       pages.push(page);
+      if (fit === "contain" && background === "black") {
+        objects.push({ id: uid(), pageId: page.id, kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000", stroke: null, strokeWidth: 0, opacity: 1 });
+      }
       objects.push({ id: uid(), pageId: page.id, kind: "image", src: img.src, x: (W - w) / 2, y: (H - h) / 2, w, h, opacity: 1 });
     }
     setImagePages(null);
