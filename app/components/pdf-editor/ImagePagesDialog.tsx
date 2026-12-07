@@ -20,10 +20,48 @@ export interface ImagePageOptions {
   margin: number;
   /** One orientation for every page, so they all stay the same size. */
   orientation: PageOrientation;
-  /** "fill": the image covers the whole page (edges that don't fit are trimmed).
+  /** "fill": the image covers the page, unless that would cut off more than a
+   *  sliver, in which case the whole image shows (like "contain").
    *  "contain": the whole image shows, with a coloured background around it. */
   fit: "fill" | "contain";
-  background: "white" | "black";
+  /** "auto" takes the colour from the image's own edges. */
+  background: "auto" | "white" | "black";
+}
+
+/** Most of an image that "fill" may trim off before it shows the whole image instead. */
+export const MAX_TRIM = 0.12;
+
+/** The average colour along an image's edge, as a hex string. */
+export async function edgeColor(src: string): Promise<string> {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const n = 48;
+  const c = document.createElement("canvas");
+  c.width = n;
+  c.height = n;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return "#ffffff";
+  ctx.drawImage(img, 0, 0, n, n);
+  const d = ctx.getImageData(0, 0, n, n).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let count = 0;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      if (x > 1 && y > 1 && x < n - 2 && y < n - 2) continue;
+      const i = (y * n + x) * 4;
+      const a = d[i + 3] / 255;
+      // Transparent pixels count as white.
+      r += d[i] * a + 255 * (1 - a);
+      g += d[i + 1] * a + 255 * (1 - a);
+      b += d[i + 2] * a + 255 * (1 - a);
+      count++;
+    }
+  }
+  const h = (v: number) => Math.round(v / count).toString(16).padStart(2, "0");
+  return `#${h(r)}${h(g)}${h(b)}`;
 }
 
 export const PAPER: Record<PageSize, [number, number]> = { a4: [595.28, 841.89], letter: [612, 792] };
@@ -119,7 +157,7 @@ export function ImagePagesDialog({
   const [size, setSize] = useState<PageMode>("auto");
   const [margin, setMargin] = useState(0);
   const [fit, setFit] = useState<"fill" | "contain">("fill");
-  const [background, setBackground] = useState<"white" | "black">("white");
+  const [background, setBackground] = useState<"auto" | "white" | "black">("auto");
   const [orientation, setOrientation] = useState<PageOrientation>("portrait");
   const [busy, setBusy] = useState(initial.length > 0);
   const [error, setError] = useState<string | null>(null);
@@ -201,23 +239,24 @@ export function ImagePagesDialog({
             <button type="button" className={chip(fit === "fill")} onClick={() => setFit("fill")}>Fill page</button>
             <button type="button" className={chip(fit === "contain")} onClick={() => setFit("contain")}>Fit whole image</button>
           </div>
+          <div className="flex items-center gap-1.5">
+            Background
+            <button type="button" title="Use the colour at the edges of each image" className={chip(background === "auto")} onClick={() => setBackground("auto")}>Match image</button>
+            <button type="button" className={chip(background === "white")} onClick={() => setBackground("white")}>White</button>
+            <button type="button" className={chip(background === "black")} onClick={() => setBackground("black")}>Black</button>
+          </div>
           {fit === "contain" && (
-            <>
-              <div className="flex items-center gap-1.5">
-                Background
-                <button type="button" className={chip(background === "white")} onClick={() => setBackground("white")}>White</button>
-                <button type="button" className={chip(background === "black")} onClick={() => setBackground("black")}>Black</button>
-              </div>
-              <div className="flex items-center gap-1.5">
-                Margin
-                {[["None", 0], ["Small", 18], ["Large", 42]].map(([label, v]) => (
-                  <button key={label} type="button" className={chip(margin === v)} onClick={() => setMargin(v as number)}>{label}</button>
-                ))}
-              </div>
-            </>
+            <div className="flex items-center gap-1.5">
+              Margin
+              {[["None", 0], ["Small", 18], ["Large", 42]].map(([label, v]) => (
+                <button key={label} type="button" className={chip(margin === v)} onClick={() => setMargin(v as number)}>{label}</button>
+              ))}
+            </div>
           )}
           <span className="text-neutral-400">
-            {fit === "fill" ? "No background: the image covers the whole page; a sliver may be trimmed if its shape differs a lot." : "The whole image shows, with the background colour around it."}
+            {fit === "fill"
+              ? "Fills the page; if that would cut off much of an image, the whole image shows instead, never zoomed in."
+              : "The whole image always shows, with the background colour around it."}
           </span>
           <button type="button" className="ml-auto text-xs text-neutral-500 hover:text-neutral-900 hover:underline" onClick={sortByName} disabled={items.length < 2}>Sort by file name</button>
         </div>

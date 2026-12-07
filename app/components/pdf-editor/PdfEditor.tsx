@@ -22,7 +22,7 @@ import {
   uid,
 } from "../../lib/pdf-editor/model";
 import { openPdf } from "../../lib/pdf-editor/pdfjs";
-import { ImagePageOptions, ImagePagesDialog, PAPER, PickedImage, autoPageSize, readImage } from "./ImagePagesDialog";
+import { ImagePageOptions, ImagePagesDialog, MAX_TRIM, PAPER, PickedImage, autoPageSize, edgeColor, readImage } from "./ImagePagesDialog";
 import { DownMode, PdfPage, pageRotation } from "./PdfPage";
 
 /* ---------- history ---------- */
@@ -224,7 +224,7 @@ export function PdfEditor() {
   }
 
   /** Each picked image on a page of its own, in the order they were arranged. */
-  function makeImagePages(images: PickedImage[], { size, margin, orientation, fit, background }: ImagePageOptions) {
+  async function makeImagePages(images: PickedImage[], { size, margin, orientation, fit, background }: ImagePageOptions) {
     // A fixed size for every page (A4, Letter or the open PDF's), or "auto":
     // each page follows its image's shape within a normal range.
     const fixed: [number, number] | null =
@@ -240,14 +240,21 @@ export function PdfEditor() {
     for (const img of images) {
       const [W, H] = fixed ?? autoPageSize(img.w, img.h);
       const page = blankPage(W, H);
-      const box = { w: W - 2 * margin, h: H - 2 * margin };
-      // Fill covers the whole page (what hangs over is clipped by the page); contain shows it all.
-      const k = fit === "fill" ? Math.max(W / img.w, H / img.h) : Math.min(box.w / img.w, box.h / img.h);
+      // Fill covers the page (the overhang is clipped), but only when that trims a
+      // sliver; otherwise the whole image shows, never zoomed in.
+      const cover = Math.max(W / img.w, H / img.h);
+      const whole = Math.min((W - 2 * margin) / img.w, (H - 2 * margin) / img.h);
+      const fills = fit === "fill" && 1 - whole / cover <= MAX_TRIM;
+      const k = fills ? cover : fit === "fill" ? Math.min(W / img.w, H / img.h) : whole;
       const w = img.w * k;
       const h = img.h * k;
       pages.push(page);
-      if (fit === "contain" && background === "black") {
-        objects.push({ id: uid(), pageId: page.id, kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000", stroke: null, strokeWidth: 0, opacity: 1 });
+      // Only when the image leaves part of the page bare does it need a background.
+      if (w < W - 0.5 || h < H - 0.5) {
+        const bg = background === "black" ? "#000000" : background === "white" ? "#ffffff" : await edgeColor(img.src).catch(() => "#ffffff");
+        if (bg !== "#ffffff") {
+          objects.push({ id: uid(), pageId: page.id, kind: "rect", x: 0, y: 0, w: W, h: H, fill: bg, stroke: null, strokeWidth: 0, opacity: 1 });
+        }
       }
       objects.push({ id: uid(), pageId: page.id, kind: "image", src: img.src, x: (W - w) / 2, y: (H - h) / 2, w, h, opacity: 1 });
     }
@@ -664,7 +671,7 @@ export function PdfEditor() {
       <input ref={addInput} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addPdf(f); }} />
       <input ref={imageInput} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void insertImage(f); }} />
       {imagePages && (
-        <ImagePagesDialog appending={imagePages.appending} matchSize={loaded ? shownSize(doc.pages[0]) : undefined} initial={imagePages.files} onCancel={() => setImagePages(null)} onMake={makeImagePages} />
+        <ImagePagesDialog appending={imagePages.appending} matchSize={loaded ? shownSize(doc.pages[0]) : undefined} initial={imagePages.files} onCancel={() => setImagePages(null)} onMake={(imgs, opts) => void makeImagePages(imgs, opts)} />
       )}
     </>
   );
@@ -935,6 +942,7 @@ export function PdfEditor() {
                 pdf={p.src ? sources[p.src.doc]?.pdf ?? null : null}
                 active={activePage === p.id}
                 images={doc.objects.filter((o): o is ImageObj => o.kind === "image" && o.pageId === p.id)}
+                backdrop={doc.objects.find((o): o is ShapeObj => o.kind === "rect" && o.pageId === p.id && !o.stroke && !!o.fill && o.w >= p.w - 1 && o.h >= p.h - 1)?.fill ?? null}
                 onMovePage={(fromId) => movePage(fromId, p.id)}
                 onClick={() => goTo(p.id)}
                 onOp={(op) => pageOp(p.id, op)}
@@ -1002,6 +1010,7 @@ function Thumb({
   pdf,
   active,
   images,
+  backdrop,
   onMovePage,
   onClick,
   onOp,
@@ -1012,6 +1021,8 @@ function Thumb({
   pdf: PDFDocumentProxy | null;
   active: boolean;
   images: ImageObj[];
+  /** Colour of a full-page background shape, if the page has one. */
+  backdrop: string | null;
   onMovePage: (fromId: string) => void;
   onClick: () => void;
   onOp: (op: "left" | "right" | "up" | "down" | "delete" | "duplicate" | "blank") => void;
@@ -1071,7 +1082,7 @@ function Thumb({
         className={`relative cursor-grab overflow-hidden rounded-sm bg-white shadow-sm ring-2 active:cursor-grabbing ${over ? "ring-sky-400" : active ? "ring-sky-500" : "ring-transparent hover:ring-neutral-300"}`}
         style={{ width: sideways ? H : W, height: sideways ? W : H }}
       >
-        <div className="pointer-events-none absolute left-1/2 top-1/2" style={{ width: W, height: H, transform: `translate(-50%, -50%) rotate(${rot}deg)` }}>
+        <div className="pointer-events-none absolute left-1/2 top-1/2" style={{ width: W, height: H, transform: `translate(-50%, -50%) rotate(${rot}deg)`, background: backdrop ?? undefined }}>
           {page.src && <canvas ref={canvasRef} className="h-full w-full" />}
           {images.map((o) => (
             // eslint-disable-next-line @next/next/no-img-element
