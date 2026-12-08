@@ -151,6 +151,16 @@ const NAV = [
     ),
   },
   {
+    href: "/permission-emails",
+    label: "Permission Emails",
+    icon: (
+      <svg viewBox="0 0 20 20" className="size-[18px]" {...stroke}>
+        <rect x="2.8" y="4.5" width="14.4" height="11" rx="2" />
+        <path d="m3.4 5.4 6.6 5.2 6.6-5.2" />
+      </svg>
+    ),
+  },
+  {
     href: "/pdf-editor",
     label: "PDF Editor",
     icon: (
@@ -331,6 +341,7 @@ const MODULE_OF: Record<string, Module | null> = {
   "/team": "team",
   "/maps": "maps",
   "/pdf-editor": "pdfEditor",
+  "/permission-emails": "documents",
   "/settings": null,
   "/logs": "logs",
 };
@@ -534,7 +545,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* ---------------- FIXED MOBILE BOTTOM NAVIGATION (< md) ---------------- */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 flex h-16 border-t border-neutral-200 bg-white/95 shadow-lg backdrop-blur-md md:hidden">
-        {nav.filter((item) => !["/pilots", "/quotations", "/invoices", "/receipts", "/purchase-orders", "/work-orders", "/pdf-editor", "/maps", "/team", "/settings"].includes(item.href)).map((item) => {
+        {nav.filter((item) => !["/pilots", "/quotations", "/invoices", "/receipts", "/purchase-orders", "/work-orders", "/permission-emails", "/pdf-editor", "/maps", "/team", "/settings"].includes(item.href)).map((item) => {
           const active =
             item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (
