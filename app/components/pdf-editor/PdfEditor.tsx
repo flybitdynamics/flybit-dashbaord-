@@ -1,13 +1,15 @@
 "use client";
 
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import {
+  CSS_FAMILY,
   DocState,
   EditObj,
   FAMILY_LABEL,
   Family,
   ImageObj,
+  LINE,
   OrigText,
   PageRef,
   PenObj,
@@ -21,8 +23,11 @@ import {
   overrideOf,
   uid,
 } from "../../lib/pdf-editor/model";
+import { companyPage } from "../../lib/pdf-editor/company-page";
 import { openPdf } from "../../lib/pdf-editor/pdfjs";
-import { ImagePageOptions, ImagePagesDialog, MAX_TRIM, PAPER, PickedImage, autoPageSize, edgeColor, readImage } from "./ImagePagesDialog";
+import { getServerSnapshot, getSnapshot, subscribe } from "../../lib/store";
+import { DEFAULT_SETTINGS } from "../../lib/types";
+import { ImagePageOptions, ImagePagesDialog, PAPER, PickedImage, autoPageSize, edgeColor, readImage } from "./ImagePagesDialog";
 import { DownMode, PdfPage, pageRotation } from "./PdfPage";
 
 /* ---------- history ---------- */
@@ -110,6 +115,7 @@ const svgProps = { viewBox: "0 0 20 20", className: "size-[17px]", fill: "none",
 export function PdfEditor() {
   const [hist, dispatch] = useReducer(history, { past: [], present: EMPTY, future: [] });
   const doc = hist.present;
+  const settings = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)?.settings ?? DEFAULT_SETTINGS;
   const [sources, setSources] = useState<LoadedSource[]>([]);
   const [origs, setOrigs] = useState<Record<string, OrigText[]>>({});
   const [fileName, setFileName] = useState("");
@@ -224,7 +230,7 @@ export function PdfEditor() {
   }
 
   /** Each picked image on a page of its own, in the order they were arranged. */
-  async function makeImagePages(images: PickedImage[], { size, margin, orientation, fit, background }: ImagePageOptions) {
+  async function makeImagePages(images: PickedImage[], { size, margin, orientation, fit, background, closing }: ImagePageOptions) {
     // A fixed size for every page (A4, Letter or the open PDF's), or "auto":
     // each page follows its image's shape within a normal range.
     const fixed: [number, number] | null =
@@ -240,12 +246,11 @@ export function PdfEditor() {
     for (const img of images) {
       const [W, H] = fixed ?? autoPageSize(img.w, img.h);
       const page = blankPage(W, H);
-      // Fill covers the page (the overhang is clipped), but only when that trims a
-      // sliver; otherwise the whole image shows, never zoomed in.
+      // Fill covers the whole page with no background (any overhang is clipped);
+      // "contain" shows the whole image inside the margin.
       const cover = Math.max(W / img.w, H / img.h);
       const whole = Math.min((W - 2 * margin) / img.w, (H - 2 * margin) / img.h);
-      const fills = fit === "fill" && 1 - whole / cover <= MAX_TRIM;
-      const k = fills ? cover : fit === "fill" ? Math.min(W / img.w, H / img.h) : whole;
+      const k = fit === "fill" ? cover : whole;
       const w = img.w * k;
       const h = img.h * k;
       pages.push(page);
@@ -257,6 +262,13 @@ export function PdfEditor() {
         }
       }
       objects.push({ id: uid(), pageId: page.id, kind: "image", src: img.src, x: (W - w) / 2, y: (H - h) / 2, w, h, opacity: 1 });
+    }
+    if (closing && pages.length) {
+      // Same size as the last image page, so it sits with the rest.
+      const last = pages[pages.length - 1];
+      const end = await companyPage(last.w, last.h, settings);
+      pages.push(end.page);
+      objects.push(...end.objects);
     }
     setImagePages(null);
     if (!pages.length) return;
@@ -275,18 +287,20 @@ export function PdfEditor() {
     dispatch({ t: "reset", doc: { pages, objects } });
   }
 
-  function movePage(fromId: string, toId: string) {
+  /** Puts a dragged page just before or after the page it was dropped on. */
+  function movePage(fromId: string, toId: string, after: boolean) {
     if (fromId === toId) return;
     dispatch({
       t: "commit",
       fn: (d) => {
         const pages = [...d.pages];
         const from = pages.findIndex((p) => p.id === fromId);
-        const to = pages.findIndex((p) => p.id === toId);
-        if (from < 0 || to < 0) return d;
+        if (from < 0) return d;
         const [p] = pages.splice(from, 1);
-        pages.splice(to, 0, p);
-        return { ...d, pages };
+        const to = pages.findIndex((x) => x.id === toId);
+        if (to < 0) return d;
+        pages.splice(to + (after ? 1 : 0), 0, p);
+        return pages.every((x, i) => x === d.pages[i]) ? d : { ...d, pages };
       },
     });
   }
@@ -604,7 +618,7 @@ export function PdfEditor() {
 
   /* ---------- pages ---------- */
 
-  function pageOp(id: string, op: "left" | "right" | "up" | "down" | "delete" | "duplicate" | "blank") {
+  function pageOp(id: string, op: "left" | "right" | "delete" | "duplicate" | "blank") {
     if (op === "delete" && doc.pages.length === 1) {
       setError("A PDF needs at least one page.");
       return;
@@ -621,13 +635,6 @@ export function PdfEditor() {
           case "right":
             pages[i] = { ...p, rot: p.rot + (op === "left" ? -90 : 90) };
             return { ...d, pages };
-          case "up":
-          case "down": {
-            const j = op === "up" ? i - 1 : i + 1;
-            if (j < 0 || j >= pages.length) return d;
-            [pages[i], pages[j]] = [pages[j], pages[i]];
-            return { ...d, pages };
-          }
           case "delete":
             pages.splice(i, 1);
             return { pages, objects: d.objects.filter((o) => o.pageId !== id) };
@@ -932,6 +939,7 @@ export function PdfEditor() {
       <div className="flex flex-1">
         {/* Page list */}
         <aside className="sticky top-[88px] hidden h-[calc(100vh-88px)] w-44 shrink-0 overflow-y-auto border-r border-neutral-200 bg-neutral-50/70 p-3 md:block">
+          <p className="mb-2 text-center text-[11px] text-neutral-400">Drag a page to move it</p>
           <div className="flex flex-col gap-3">
             {doc.pages.map((p, i) => (
               <Thumb
@@ -942,8 +950,9 @@ export function PdfEditor() {
                 pdf={p.src ? sources[p.src.doc]?.pdf ?? null : null}
                 active={activePage === p.id}
                 images={doc.objects.filter((o): o is ImageObj => o.kind === "image" && o.pageId === p.id)}
+                texts={p.src ? [] : doc.objects.filter((o): o is TextObj => o.kind === "text" && o.pageId === p.id)}
                 backdrop={doc.objects.find((o): o is ShapeObj => o.kind === "rect" && o.pageId === p.id && !o.stroke && !!o.fill && o.w >= p.w - 1 && o.h >= p.h - 1)?.fill ?? null}
-                onMovePage={(fromId) => movePage(fromId, p.id)}
+                onMovePage={(fromId, after) => movePage(fromId, p.id, after)}
                 onClick={() => goTo(p.id)}
                 onOp={(op) => pageOp(p.id, op)}
               />
@@ -1010,6 +1019,7 @@ function Thumb({
   pdf,
   active,
   images,
+  texts,
   backdrop,
   onMovePage,
   onClick,
@@ -1021,11 +1031,13 @@ function Thumb({
   pdf: PDFDocumentProxy | null;
   active: boolean;
   images: ImageObj[];
+  /** Text added on a page made here (not from an uploaded PDF). */
+  texts: TextObj[];
   /** Colour of a full-page background shape, if the page has one. */
   backdrop: string | null;
-  onMovePage: (fromId: string) => void;
+  onMovePage: (fromId: string, after: boolean) => void;
   onClick: () => void;
-  onOp: (op: "left" | "right" | "up" | "down" | "delete" | "duplicate" | "blank") => void;
+  onOp: (op: "left" | "right" | "delete" | "duplicate" | "blank") => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const width = 120;
@@ -1058,28 +1070,37 @@ function Thumb({
 
   const W = width;
   const H = page.h * scale;
-  const [over, setOver] = useState(false);
+  /** Where a dragged page would land: above or below this one. */
+  const [over, setOver] = useState<"before" | "after" | null>(null);
   const tiny = "flex size-6 items-center justify-center rounded text-neutral-600 hover:bg-white hover:text-neutral-900 disabled:opacity-30";
 
   return (
-    <div className="group flex flex-col items-center gap-1">
+    <div className="group relative flex flex-col items-center gap-1">
+      {over && <div className={`pointer-events-none absolute inset-x-0 h-1 rounded-full bg-sky-500 ${over === "before" ? "-top-2" : "-bottom-2"}`} />}
       <button
         type="button"
         onClick={onClick}
         draggable
         title="Drag to move this page"
         onDragStart={(e) => { e.dataTransfer.setData(PAGE_DRAG, page.id); e.dataTransfer.effectAllowed = "move"; }}
-        onDragOver={(e) => { if (e.dataTransfer.types.includes(PAGE_DRAG)) { e.preventDefault(); e.stopPropagation(); setOver(true); } }}
-        onDragLeave={() => setOver(false)}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes(PAGE_DRAG)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          setOver(e.clientY > r.top + r.height / 2 ? "after" : "before");
+        }}
+        onDragLeave={() => setOver(null)}
         onDrop={(e) => {
           const from = e.dataTransfer.getData(PAGE_DRAG);
           if (!from) return;
           e.preventDefault();
           e.stopPropagation();
-          setOver(false);
-          onMovePage(from);
+          const r = e.currentTarget.getBoundingClientRect();
+          setOver(null);
+          onMovePage(from, e.clientY > r.top + r.height / 2);
         }}
-        className={`relative cursor-grab overflow-hidden rounded-sm bg-white shadow-sm ring-2 active:cursor-grabbing ${over ? "ring-sky-400" : active ? "ring-sky-500" : "ring-transparent hover:ring-neutral-300"}`}
+        className={`relative cursor-grab overflow-hidden rounded-sm bg-white shadow-sm ring-2 active:cursor-grabbing ${active ? "ring-sky-500" : "ring-transparent hover:ring-neutral-300"}`}
         style={{ width: sideways ? H : W, height: sideways ? W : H }}
       >
         <div className="pointer-events-none absolute left-1/2 top-1/2" style={{ width: W, height: H, transform: `translate(-50%, -50%) rotate(${rot}deg)`, background: backdrop ?? undefined }}>
@@ -1088,6 +1109,15 @@ function Thumb({
             // eslint-disable-next-line @next/next/no-img-element
             <img key={o.id} src={o.src} alt="" draggable={false} className="absolute" style={{ left: o.x * scale, top: o.y * scale, width: o.w * scale, height: o.h * scale, opacity: o.opacity }} />
           ))}
+          {texts.map((o) => (
+            <div
+              key={o.id}
+              className="absolute whitespace-pre"
+              style={{ left: o.x * scale, top: o.y * scale, fontSize: o.size * scale, lineHeight: LINE, fontFamily: CSS_FAMILY[o.family], fontWeight: o.bold ? 700 : 400, fontStyle: o.italic ? "italic" : undefined, color: o.color, opacity: o.opacity }}
+            >
+              {o.text}
+            </div>
+          ))}
         </div>
       </button>
       <div className="flex items-center gap-0.5 text-[11px] text-neutral-500">
@@ -1095,8 +1125,6 @@ function Thumb({
         <div className="flex items-center opacity-60 transition-opacity group-hover:opacity-100">
           <button type="button" className={tiny} title="Rotate left" onClick={() => onOp("left")}>⟲</button>
           <button type="button" className={tiny} title="Rotate right" onClick={() => onOp("right")}>⟳</button>
-          <button type="button" className={tiny} title="Move up" disabled={number === 1} onClick={() => onOp("up")}>↑</button>
-          <button type="button" className={tiny} title="Move down" disabled={number === count} onClick={() => onOp("down")}>↓</button>
           <button type="button" className={tiny} title="Duplicate page" onClick={() => onOp("duplicate")}>⧉</button>
           <button type="button" className={tiny} title="Insert a blank page after" onClick={() => onOp("blank")}>＋</button>
           <button type="button" className={`${tiny} hover:text-red-600`} title="Delete page" disabled={count === 1} onClick={() => onOp("delete")}>✕</button>

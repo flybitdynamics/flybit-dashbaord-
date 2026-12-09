@@ -12,7 +12,7 @@ export interface PickedImage {
 
 export type PageSize = "a4" | "letter";
 export type PageOrientation = "portrait" | "landscape";
-/** "auto": each page follows its image's shape, kept within a normal range.
+/** "auto": each page is exactly its image's shape, so nothing shows around it.
  *  "match": the size of the pages already in the PDF. */
 export type PageMode = "auto" | PageSize | "match";
 export interface ImagePageOptions {
@@ -20,16 +20,15 @@ export interface ImagePageOptions {
   margin: number;
   /** One orientation for every page, so they all stay the same size. */
   orientation: PageOrientation;
-  /** "fill": the image covers the page, unless that would cut off more than a
-   *  sliver, in which case the whole image shows (like "contain").
+  /** "fill": the image covers the whole page edge to edge, with no background;
+   *  on a fixed page size whatever overhangs is trimmed.
    *  "contain": the whole image shows, with a coloured background around it. */
   fit: "fill" | "contain";
-  /** "auto" takes the colour from the image's own edges. */
+  /** "auto" takes the colour from the image's own edges. Only used by "contain". */
   background: "auto" | "white" | "black";
+  /** Add a last page with the company logo, name and contact details. */
+  closing: boolean;
 }
-
-/** Most of an image that "fill" may trim off before it shows the whole image instead. */
-export const MAX_TRIM = 0.12;
 
 /** The average colour along an image's edge, as a hex string. */
 export async function edgeColor(src: string): Promise<string> {
@@ -66,13 +65,12 @@ export async function edgeColor(src: string): Promise<string> {
 
 export const PAPER: Record<PageSize, [number, number]> = { a4: [595.28, 841.89], letter: [612, 792] };
 
-/** Page for an image in "auto" mode: about the area of an A4 page, with the
- *  image's shape limited to between tall-narrow and wide (A4 is 0.71 / 1.41),
- *  so sizes vary a little from image to image but never get extreme. */
+/** Page for an image in "auto" mode: about the area of an A4 page, in exactly
+ *  the image's shape, so the image covers it with no background showing. */
 export function autoPageSize(imgW: number, imgH: number): [number, number] {
   const area = PAPER.a4[0] * PAPER.a4[1];
-  const r = Math.min(1.5, Math.max(0.67, imgW / imgH));
-  return [Math.round(Math.sqrt(area * r)), Math.round(Math.sqrt(area / r))];
+  const r = imgW / imgH;
+  return [Math.sqrt(area * r), Math.sqrt(area / r)];
 }
 
 /** "A4 portrait", "Letter landscape", or the size in mm for anything else. */
@@ -159,6 +157,7 @@ export function ImagePagesDialog({
   const [fit, setFit] = useState<"fill" | "contain">("fill");
   const [background, setBackground] = useState<"auto" | "white" | "black">("auto");
   const [orientation, setOrientation] = useState<PageOrientation>("portrait");
+  const [closing, setClosing] = useState(true);
   const [busy, setBusy] = useState(initial.length > 0);
   const [error, setError] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -212,7 +211,7 @@ export function ImagePagesDialog({
         <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-3.5">
           <div>
             <h2 className="text-base font-semibold tracking-tight">{appending ? "Add images as pages" : "Images to PDF"}</h2>
-            <p className="mt-0.5 text-xs text-neutral-500">Each image becomes one page. Drag them into the order you want, or use the arrows.</p>
+            <p className="mt-0.5 text-xs text-neutral-500">Each image becomes one page. Drag them into the order you want.</p>
           </div>
           <button type="button" onClick={onCancel} aria-label="Close" className="rounded-md px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100">✕</button>
         </div>
@@ -220,7 +219,7 @@ export function ImagePagesDialog({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-neutral-100 px-5 py-2.5 text-xs text-neutral-600">
           <div className="flex items-center gap-1.5">
             Page size
-            <button type="button" title="Each page follows its image's shape, kept within a normal range" className={chip(size === "auto")} onClick={() => setSize("auto")}>Auto</button>
+            <button type="button" title="Each page is exactly its image's shape, so nothing shows around it" className={chip(size === "auto")} onClick={() => setSize("auto")}>Auto</button>
             {matchSize && (
               <button type="button" className={chip(size === "match")} onClick={() => setSize("match")}>Same as PDF ({describeSize(matchSize.w, matchSize.h)})</button>
             )}
@@ -239,12 +238,14 @@ export function ImagePagesDialog({
             <button type="button" className={chip(fit === "fill")} onClick={() => setFit("fill")}>Fill page</button>
             <button type="button" className={chip(fit === "contain")} onClick={() => setFit("contain")}>Fit whole image</button>
           </div>
-          <div className="flex items-center gap-1.5">
-            Background
-            <button type="button" title="Use the colour at the edges of each image" className={chip(background === "auto")} onClick={() => setBackground("auto")}>Match image</button>
-            <button type="button" className={chip(background === "white")} onClick={() => setBackground("white")}>White</button>
-            <button type="button" className={chip(background === "black")} onClick={() => setBackground("black")}>Black</button>
-          </div>
+          {fit === "contain" && (
+            <div className="flex items-center gap-1.5">
+              Background
+              <button type="button" title="Use the colour at the edges of each image" className={chip(background === "auto")} onClick={() => setBackground("auto")}>Match image</button>
+              <button type="button" className={chip(background === "white")} onClick={() => setBackground("white")}>White</button>
+              <button type="button" className={chip(background === "black")} onClick={() => setBackground("black")}>Black</button>
+            </div>
+          )}
           {fit === "contain" && (
             <div className="flex items-center gap-1.5">
               Margin
@@ -254,10 +255,16 @@ export function ImagePagesDialog({
             </div>
           )}
           <span className="text-neutral-400">
-            {fit === "fill"
-              ? "Fills the page; if that would cut off much of an image, the whole image shows instead, never zoomed in."
-              : "The whole image always shows, with the background colour around it."}
+            {fit === "contain"
+              ? "The whole image always shows, with the background colour around it."
+              : size === "auto"
+                ? "Each page is the image's own shape, so there is no background."
+                : "The image covers the page edge to edge; edges that don't fit the page are trimmed."}
           </span>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input type="checkbox" checked={closing} onChange={(e) => setClosing(e.target.checked)} className="size-3.5 accent-neutral-900" />
+            Last page: company logo, name and contact details
+          </label>
           <button type="button" className="ml-auto text-xs text-neutral-500 hover:text-neutral-900 hover:underline" onClick={sortByName} disabled={items.length < 2}>Sort by file name</button>
         </div>
 
@@ -296,8 +303,6 @@ export function ImagePagesDialog({
                 <div className="truncate text-[11px] text-neutral-500" title={p.name}>{p.name}</div>
                 <div className="flex items-center justify-between text-neutral-600">
                   <div className="flex">
-                    <button type="button" title="Earlier" disabled={i === 0} onClick={() => move(i, i - 1)} className="size-7 rounded hover:bg-neutral-100 disabled:opacity-30">←</button>
-                    <button type="button" title="Later" disabled={i === items.length - 1} onClick={() => move(i, i + 1)} className="size-7 rounded hover:bg-neutral-100 disabled:opacity-30">→</button>
                     <button type="button" title="Rotate" onClick={() => void rotate(p.id)} className="size-7 rounded hover:bg-neutral-100">⟳</button>
                   </div>
                   <button type="button" title="Remove" onClick={() => setItems((prev) => prev.filter((x) => x.id !== p.id))} className="size-7 rounded hover:bg-red-50 hover:text-red-600">✕</button>
@@ -318,13 +323,13 @@ export function ImagePagesDialog({
         </div>
 
         <div className="flex items-center gap-3 border-t border-neutral-100 bg-neutral-50 px-5 py-3">
-          <span className="text-xs text-neutral-500">{items.length} image{items.length === 1 ? "" : "s"} → {items.length} page{items.length === 1 ? "" : "s"}</span>
+          <span className="text-xs text-neutral-500">{items.length} image{items.length === 1 ? "" : "s"} → {items.length + (closing && items.length ? 1 : 0)} page{items.length + (closing && items.length ? 1 : 0) === 1 ? "" : "s"}</span>
           <div className="ml-auto flex gap-2">
             <button type="button" onClick={onCancel} className="rounded-md bg-neutral-100 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-200">Cancel</button>
             <button
               type="button"
               disabled={!items.length || busy}
-              onClick={() => onMake(items, { size, margin: fit === "fill" ? 0 : margin, orientation, fit, background })}
+              onClick={() => onMake(items, { size, margin: fit === "fill" ? 0 : margin, orientation, fit, background, closing })}
               className="rounded-md bg-neutral-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:bg-neutral-400"
             >
               {appending ? "Add pages" : "Make PDF"}
