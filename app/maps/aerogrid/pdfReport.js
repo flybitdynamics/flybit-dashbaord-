@@ -2,6 +2,66 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { calculateDistanceBetweenPoints } from './droneMath';
 
+/** Waits for the tile images on screen to finish loading (up to ~4 s). */
+async function tilesReady(root) {
+  const imgs = Array.from(root.querySelectorAll('.leaflet-tile-pane img'));
+  await Promise.race([
+    Promise.all(
+      imgs.map((img) =>
+        img.complete
+          ? null
+          : new Promise((resolve) => {
+              img.addEventListener('load', resolve, { once: true });
+              img.addEventListener('error', resolve, { once: true });
+            })
+      )
+    ),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
+}
+
+/**
+ * Draws the base map exactly as it sits on screen, tile by tile, into a canvas
+ * the size of the map element times `scale`. Older zoom levels Leaflet keeps
+ * underneath are drawn first, so gaps fall back to them. Returns null when no
+ * tile could be drawn.
+ */
+async function drawTiles(mapElement, scale) {
+  await tilesReady(mapElement);
+  const box = mapElement.getBoundingClientRect();
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(box.width * scale);
+  canvas.height = Math.round(box.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const levels = Array.from(mapElement.querySelectorAll('.leaflet-tile-pane .leaflet-tile-container')).sort(
+    (a, b) => (parseInt(a.style.zIndex, 10) || 0) - (parseInt(b.style.zIndex, 10) || 0)
+  );
+  let drawn = 0;
+  for (const level of levels) {
+    for (const img of level.querySelectorAll('img')) {
+      if (!img.complete || !img.naturalWidth) continue;
+      // A tile may be an <img>, or a clipping box holding an enlarged image.
+      const tile = img.classList.contains('leaflet-tile') ? img : img.closest('.leaflet-tile') || img;
+      const clip = tile.getBoundingClientRect();
+      const r = img.getBoundingClientRect();
+      if (clip.right < box.left || clip.left > box.right || clip.bottom < box.top || clip.top > box.bottom) continue;
+      ctx.save();
+      ctx.beginPath();
+      // Half a pixel of overlap hides the hairline seams between tiles.
+      ctx.rect(clip.left - box.left - 0.25, clip.top - box.top - 0.25, clip.width + 0.5, clip.height + 0.5);
+      ctx.clip();
+      ctx.drawImage(img, r.left - box.left, r.top - box.top, r.width, r.height);
+      ctx.restore();
+      drawn++;
+    }
+  }
+  if (!drawn) return null;
+  canvas.toDataURL('image/jpeg', 0.5); // throws here, not later, if a tile was not CORS-clean
+  return canvas;
+}
+
 /**
  * Captures the Leaflet map in a strict 1:1 square frame.
  * Directly draws the drone grid, yellow safety barricade, all drones, direction arrows, and text badges
@@ -36,7 +96,18 @@ export async function captureMapSnapshot(mapElement, mapInstance, missionData) {
 
   let rawMapCanvas = null;
 
+  // First choice: paint the map's own tile images straight onto a canvas.
+  // html2canvas often comes back blank for Leaflet's moved and scaled panes.
   if (mapElement) {
+    try {
+      rawMapCanvas = await drawTiles(mapElement, 1.5);
+    } catch (err) {
+      console.warn('Direct tile capture failed, trying html2canvas:', err);
+      rawMapCanvas = null;
+    }
+  }
+
+  if (mapElement && !rawMapCanvas) {
     try {
       rawMapCanvas = await html2canvas(mapElement, {
         useCORS: true,
