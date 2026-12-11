@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EXPENSE_CATEGORIES, Expense, ExpenseCategory, emptyExpense } from "../../lib/finance";
 import { Show, formatMoney } from "../../lib/types";
 import { TeamMember } from "../../lib/team";
@@ -28,6 +28,7 @@ export function ExpenseDialog({
   expenses = [],
   canRemoveExisting = false,
   onRemoveExisting,
+  canEditExisting = false,
 }: {
   expense: Expense | null;
   shows: Show[];
@@ -42,12 +43,18 @@ export function ExpenseDialog({
   expenses?: Expense[];
   canRemoveExisting?: boolean;
   onRemoveExisting?: (expense: Expense) => void;
+  /** Lets the listed expenses be opened in this form and changed. */
+  canEditExisting?: boolean;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => {
+  const startDraft = (): Draft => {
     const base = toDraft(expense);
     if (!expense && showId) return { ...base, showId };
     return base;
-  });
+  };
+  /** The expense the form is changing; null while adding a new one. */
+  const [current, setCurrent] = useState<Expense | null>(expense);
+  const [draft, setDraft] = useState<Draft>(startDraft);
+  const formRef = useRef<HTMLFormElement>(null);
 
   // Kept as typed, so "345." or "0.5" stay on screen while you type.
   const [amountText, setAmountText] = useState(() => (draft.amount ? String(draft.amount) : ""));
@@ -55,15 +62,35 @@ export function ExpenseDialog({
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }));
 
+  /** Opens a listed expense in the form. */
+  function editExisting(x: Expense) {
+    setCurrent(x);
+    setDraft(toDraft(x));
+    setAmountText(x.amount ? String(x.amount) : "");
+    formRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  /** Back to adding a new expense, keeping the show that was picked. */
+  function backToNew() {
+    const showOf = draft.showId;
+    setCurrent(expense);
+    const next = expense ? toDraft(expense) : { ...emptyExpense(), showId: showOf };
+    setDraft(next);
+    setAmountText(next.amount ? String(next.amount) : "");
+  }
+
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!draft.amount || draft.amount <= 0) return;
-    onSave({ ...draft, description: draft.description.trim() }, expense?.id ?? null);
+    onSave({ ...draft, description: draft.description.trim() }, current?.id ?? null);
   }
+
+  const fromList = current !== null && current !== expense;
+  const mayDelete = current !== null && (fromList ? canRemoveExisting && !!onRemoveExisting : canDelete);
 
   return (
     <Modal
-      title={expense ? "Edit expense" : "Add expense"}
+      title={current ? "Edit expense" : "Add expense"}
       subtitle="Salary and commission are worked out automatically — record everything else here."
       onClose={onClose}
       footer={
@@ -72,10 +99,15 @@ export function ExpenseDialog({
             {draft.amount > 0 ? formatMoney(draft.amount) : "No amount"}
           </span>
           <div className="ml-auto flex gap-2">
-            {expense && canDelete && (
+            {current && mayDelete && (
               <button
                 type="button"
-                onClick={() => onDelete(expense)}
+                onClick={() => {
+                  if (!fromList) return onDelete(current);
+                  if (!window.confirm(`Delete the ${formatMoney(current.amount)} expense? This cannot be undone.`)) return;
+                  onRemoveExisting?.(current);
+                  backToNew();
+                }}
                 className="rounded-md bg-white px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
               >
                 Delete
@@ -93,17 +125,26 @@ export function ExpenseDialog({
               form="expense-form"
               className="rounded-md bg-neutral-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
             >
-              Save expense
+              {current ? "Save changes" : "Save expense"}
             </button>
           </div>
         </>
       }
     >
       <form
+        ref={formRef}
         id="expense-form"
         onSubmit={submit}
         className="grid max-h-[65vh] grid-cols-1 gap-3.5 overflow-y-auto p-5 sm:grid-cols-2"
       >
+        {fromList && (
+          <div className="sm:col-span-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-200">
+            Editing the {formatMoney(current.amount)} expense from {current.date || "no date"}.
+            <button type="button" onClick={backToNew} className="ml-auto text-xs font-medium underline underline-offset-2 hover:text-amber-700">
+              {expense ? "Back to the expense I opened" : "Add a new expense instead"}
+            </button>
+          </div>
+        )}
         <Field label="Amount (₹)" htmlFor="e-amount">
           <input
             id="e-amount"
@@ -202,6 +243,7 @@ export function ExpenseDialog({
 
         <div className="sm:col-span-2 pt-2 border-t border-neutral-100">
           <FileUpload
+            key={current?.id ?? "new"}
             label="Attach Receipt / Invoice Document (Cloudflare R2)"
             folder="CRM"
             initialUrl={draft.receiptUrl || ""}
@@ -211,7 +253,7 @@ export function ExpenseDialog({
         </div>
 
         <ExistingExpenses
-          expenses={expenses.filter((x) => x.showId === draft.showId && x.id !== expense?.id)}
+          expenses={expenses.filter((x) => x.showId === draft.showId && x.id !== current?.id)}
           title={
             draft.showId
               ? `Already added for ${shows.find((s) => s.id === draft.showId)?.client || "this show"}`
@@ -219,6 +261,7 @@ export function ExpenseDialog({
           }
           canRemove={canRemoveExisting && !!onRemoveExisting}
           onRemove={onRemoveExisting}
+          onEdit={canEditExisting ? editExisting : undefined}
         />
       </form>
     </Modal>
@@ -233,11 +276,13 @@ function ExistingExpenses({
   title,
   canRemove,
   onRemove,
+  onEdit,
 }: {
   expenses: Expense[];
   title: string;
   canRemove: boolean;
   onRemove?: (expense: Expense) => void;
+  onEdit?: (expense: Expense) => void;
 }) {
   const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
   const total = sorted.reduce((sum, x) => sum + (x.amount || 0), 0);
@@ -267,7 +312,12 @@ function ExistingExpenses({
             </thead>
             <tbody>
               {sorted.map((x) => (
-                <tr key={x.id} className="border-t border-neutral-100 align-top">
+                <tr
+                  key={x.id}
+                  title={onEdit ? "Click to edit this expense" : undefined}
+                  onClick={onEdit ? () => onEdit(x) : undefined}
+                  className={`border-t border-neutral-100 align-top ${onEdit ? "cursor-pointer hover:bg-neutral-50" : ""}`}
+                >
                   <td className="tnum whitespace-nowrap px-3 py-2 font-mono text-xs text-neutral-600">
                     {x.date ? shortDate.format(new Date(`${x.date}T00:00:00`)) : "—"}
                   </td>
@@ -283,7 +333,17 @@ function ExistingExpenses({
                     )}
                   </td>
                   <td className="tnum whitespace-nowrap px-3 py-2 text-right font-mono text-neutral-900">{formatMoney(x.amount)}</td>
-                  <td className="px-2 py-1.5 text-right">
+                  <td className="whitespace-nowrap px-2 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
+                    {onEdit && (
+                      <button
+                        type="button"
+                        title="Edit this expense"
+                        onClick={() => onEdit(x)}
+                        className="rounded px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+                      >
+                        Edit
+                      </button>
+                    )}
                     {canRemove && (
                       <button
                         type="button"

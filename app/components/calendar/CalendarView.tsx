@@ -93,6 +93,7 @@ export function CalendarView() {
           canDelete={false}
           expenses={expenses}
           canRemoveExisting={can("finance", "delete")}
+          canEditExisting={can("finance", "edit")}
           onRemoveExisting={(expense) => removeExpense(expense.id)}
           onSave={(draft, id) => {
             upsertExpense(draft, id);

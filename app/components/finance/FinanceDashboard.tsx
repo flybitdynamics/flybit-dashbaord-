@@ -410,6 +410,7 @@ export function FinanceDashboard() {
           canDelete={can("finance", "delete")}
           expenses={expenses}
           canRemoveExisting={can("finance", "delete")}
+          canEditExisting={can("finance", "edit")}
           onRemoveExisting={(expense) => removeExpense(expense.id)}
           onClose={() => setDialog({ open: false, expense: null })}
         />
