@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import L from 'leaflet';
 import confetti from 'canvas-confetti';
+import { smartImageryLayer } from './smartImagery';
 import {
   getMetersPerDegree,
   calculatePolygonMetrics,
@@ -387,6 +388,12 @@ export default function App() {
     }
   };
 
+  // Satellite fills in missing close-up imagery from the nearest sharper level.
+  const makeTileLayer = (type) =>
+    type === 'satellite'
+      ? smartImageryLayer()
+      : L.tileLayer(getTileUrl(type), { maxNativeZoom: type === 'dark' ? 20 : 19, maxZoom: 22, crossOrigin: true });
+
   /**
    * Unified Swarm Move Drag Handler
    * Allows dragging anywhere on the polygon or center handle to smoothly move all drones & update coordinates in real-time
@@ -571,12 +578,7 @@ export default function App() {
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-    tileLayerRef.current = L.tileLayer(getTileUrl(tileLayerType), {
-      attribution: '&copy; Esri &mdash; Maxar, Earthstar Geographics',
-      maxNativeZoom: 19,
-      maxZoom: 22,
-      crossOrigin: true
-    }).addTo(map);
+    tileLayerRef.current = makeTileLayer(tileLayerType).addTo(map);
 
     // 10-Foot Yellow Safety Barricade Perimeter
     barricadeLayer.current = L.polygon([], {
@@ -692,11 +694,7 @@ export default function App() {
   useEffect(() => {
     if (!mapInstance.current || !tileLayerRef.current) return;
     mapInstance.current.removeLayer(tileLayerRef.current);
-    tileLayerRef.current = L.tileLayer(getTileUrl(tileLayerType), {
-      maxNativeZoom: 19,
-      maxZoom: 22,
-      crossOrigin: true
-    }).addTo(mapInstance.current);
+    tileLayerRef.current = makeTileLayer(tileLayerType).addTo(mapInstance.current);
     tileLayerRef.current.bringToBack();
   }, [tileLayerType]);
 

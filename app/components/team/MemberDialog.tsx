@@ -158,7 +158,7 @@ export function MemberDialog({
             id="m-salary"
             type="number"
             min={0}
-            step={1000}
+            step="any"
             className={inputClass}
             value={draft.monthlySalary || ""}
             onChange={(e) => set("monthlySalary", Number(e.target.value) || 0)}

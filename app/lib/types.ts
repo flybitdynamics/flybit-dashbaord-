@@ -506,9 +506,12 @@ const inr = new Intl.NumberFormat("en-IN", {
   currency: "INR",
   maximumFractionDigits: 0,
 });
+const inrPaise = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** Whole rupees show as ₹5,00,000; amounts with paise as ₹345.34 or ₹345.50. */
 export function formatMoney(value: number): string {
-  return inr.format(value || 0);
+  const v = Math.round((value || 0) * 100) / 100;
+  return Number.isInteger(v) ? inr.format(v) : inrPaise.format(v);
 }
 
 /** Short form for summary tiles: ₹8.5 L, ₹1.2 Cr */

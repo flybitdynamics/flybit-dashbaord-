@@ -42,6 +42,9 @@ export function ExpenseDialog({
     return base;
   });
 
+  // Kept as typed, so "345." or "0.5" stay on screen while you type.
+  const [amountText, setAmountText] = useState(() => (draft.amount ? String(draft.amount) : ""));
+
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }));
 
@@ -97,14 +100,19 @@ export function ExpenseDialog({
         <Field label="Amount (₹)" htmlFor="e-amount">
           <input
             id="e-amount"
-            type="number"
-            min={0}
-            step={100}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
             required
             className={inputClass}
-            value={draft.amount || ""}
-            onChange={(e) => set("amount", Number(e.target.value) || 0)}
-            placeholder="12000"
+            value={amountText}
+            onChange={(e) => {
+              // Digits and one decimal point, up to two places (paise).
+              const text = e.target.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1").replace(/(\.\d{2})\d+$/, "$1");
+              setAmountText(text);
+              set("amount", Math.round((parseFloat(text) || 0) * 100) / 100);
+            }}
+            placeholder="12000 or 345.34"
           />
         </Field>
 
