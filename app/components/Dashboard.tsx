@@ -78,6 +78,7 @@ export function Dashboard() {
   const ready = state !== null;
   const shows = useMemo(() => state?.shows ?? [], [state]);
   const payments = useMemo(() => state?.payments ?? [], [state]);
+  const expenses = useMemo(() => state?.expenses ?? [], [state]);
   const clients = useMemo(() => state?.clients ?? [], [state]);
   const pilots = useMemo(() => state?.pilots ?? [], [state]);
   const members = useMemo(() => team?.members ?? [], [team]);
@@ -421,6 +422,9 @@ export function Dashboard() {
           team={members}
           showId={dialog.show.id}
           canDelete={false}
+          expenses={expenses}
+          canRemoveExisting={can("finance", "delete")}
+          onRemoveExisting={(expense) => removeExpense(expense.id)}
           onSave={(draft, id) => {
             upsertExpense(draft, id);
             setDialog(

@@ -440,10 +440,14 @@ export function ShowDetailDialog({
             <Row label="Show layout">
               <span className="text-xs text-neutral-600">
                 {show.layout.rows} × {show.layout.cols}, {show.layout.drones} drones
-                {" · "}
-                <a href={show.layout.imageUrl} target="_blank" rel="noreferrer" className="underline">
-                  layout map
-                </a>
+                {show.layout.imageUrl && (
+                  <>
+                    {" · "}
+                    <a href={show.layout.imageUrl} target="_blank" rel="noreferrer" className="underline">
+                      layout map
+                    </a>
+                  </>
+                )}
               </span>
             </Row>
           )}

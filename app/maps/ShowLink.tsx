@@ -7,6 +7,26 @@ import { useAuth } from "../components/AuthProvider";
 
 type LayoutFields = Omit<ShowLayout, "imageUrl" | "savedAt">;
 
+/** The last layout saved without a show, kept in this browser. */
+const LOCAL_KEY = "flybit_maps_saved_layout";
+
+function readLocal(): ShowLayout | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY);
+    return raw ? (JSON.parse(raw) as ShowLayout) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(layout: ShowLayout) {
+  try {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(layout));
+  } catch {
+    /* storage full or blocked: the show copy still saves */
+  }
+}
+
 const stamp = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" });
 
 /** The show the planner was opened for, from "Plan layout" on a show. */
@@ -37,6 +57,21 @@ export function ShowLink({
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const opened = useRef(false);
+  const [localSaved, setLocalSaved] = useState<string | null>(null);
+
+  /* Opened on its own (not from a show): bring back the last layout saved here. */
+  useEffect(() => {
+    if (linkedShowId()) return;
+    const saved = readLocal();
+    if (!saved) return;
+    const t = setTimeout(() => {
+      onRestore(saved);
+      setLocalSaved(saved.savedAt);
+    }, 300); // let the map finish mounting first
+    return () => clearTimeout(t);
+    // Once, when Maps opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* Shows still in play first — they are the ones being planned. */
   const shows = useMemo(() => {
@@ -60,30 +95,49 @@ export function ShowLink({
     }, 300); // let the map finish mounting first
   }, [show, onRestore, onGoTo]);
 
+  /** Saves everything on the map: the grid, barricade, pilot station, text,
+   *  arrows and measurement. Always into this browser, so Maps reopens with
+   *  it; and onto the chosen show, with a snapshot for its report PDF. */
   async function save() {
-    if (!show || saving) return;
-    if (show.layout && !window.confirm(`Replace the layout already saved on ${show.client || "this show"}?`)) return;
+    if (saving) return;
+    if (show?.layout && !window.confirm(`Replace the layout already saved on ${show.client || "this show"}?`)) return;
     setSaving(true);
     setNote(null);
     try {
       const { imageDataUrl, layout } = await capture();
-      const blob = await (await fetch(imageDataUrl)).blob();
-      const form = new FormData();
-      form.append("file", new File([blob], `layout-${show.id}.png`, { type: "image/png" }));
-      form.append("folder", "CRM/show-layouts");
-      const res = await fetch("/api/upload", { method: "POST", body: form });
-      const data = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !data.url) throw new Error(data.error || "The map image could not be saved.");
-      saveShowLayout(show.id, { ...layout, imageUrl: data.url, savedAt: new Date().toISOString() });
-      setNote({ ok: true, text: "Saved — it will print in the show's report PDF." });
+      const savedAt = new Date().toISOString();
+      writeLocal({ ...layout, imageUrl: "", savedAt });
+      setLocalSaved(savedAt);
+      if (!show) {
+        setNote({ ok: true, text: "Saved. Maps will open with this layout next time." });
+        return;
+      }
+      let imageUrl = "";
+      try {
+        const blob = await (await fetch(imageDataUrl)).blob();
+        const form = new FormData();
+        form.append("file", new File([blob], `layout-${show.id}.png`, { type: "image/png" }));
+        form.append("folder", "CRM/show-layouts");
+        const res = await fetch("/api/upload", { method: "POST", body: form });
+        const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (res.ok && data.url) imageUrl = data.url;
+      } catch {
+        /* the layout still saves without its picture */
+      }
+      saveShowLayout(show.id, { ...layout, imageUrl: imageUrl || show.layout?.imageUrl || "", savedAt });
+      setNote(
+        imageUrl
+          ? { ok: true, text: "Saved to the show — it will print in the show's report PDF." }
+          : { ok: false, text: "Layout saved to the show, but the map picture couldn't be uploaded. Try saving again." },
+      );
     } catch (err) {
-      setNote({ ok: false, text: err instanceof Error ? err.message : "Could not save to the show." });
+      setNote({ ok: false, text: err instanceof Error ? err.message : "Could not save the layout." });
     } finally {
       setSaving(false);
     }
   }
 
-  const canSave = can("shows", "edit");
+  const canSave = !show || can("shows", "edit");
 
   return (
     <div
@@ -136,11 +190,15 @@ export function ShowLink({
           type="button"
           className="btn-primary"
           onClick={() => void save()}
-          disabled={!show || saving}
+          disabled={saving}
           style={{ padding: "7px 14px", width: "auto", fontSize: 13 }}
-          title={show ? "Save this layout and a snapshot of the map onto the show" : "Choose a show first"}
+          title={
+            show
+              ? "Save everything on the map (grid, barricade, text, arrows) onto this show"
+              : "Save everything on the map (grid, barricade, text, arrows); Maps opens with it next time"
+          }
         >
-          {saving ? "Saving…" : "Save layout to show"}
+          {saving ? "Saving…" : show ? "Save layout to show" : "Save layout"}
         </button>
       )}
       {note ? (
@@ -151,6 +209,8 @@ export function ShowLink({
         </span>
       ) : show ? (
         <span style={{ fontSize: 12, color: "var(--text-muted)" }}>No layout saved on this show yet</span>
+      ) : localSaved ? (
+        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Last saved {stamp.format(new Date(localSaved))}</span>
       ) : null}
     </div>
   );

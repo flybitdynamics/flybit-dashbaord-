@@ -1860,6 +1860,13 @@ export default function App() {
         operatorSide,
         operatorDistance,
         operatorPosition: customOperatorPos,
+        includeOperatorInBarricade,
+        textAnnotations,
+        arrowAnnotations,
+        measurePointA,
+        measurePointB,
+        tileLayerType,
+        zoom: mapInstance.current ? mapInstance.current.getZoom() : null,
       },
     };
   };
@@ -1879,6 +1886,17 @@ export default function App() {
     if (layout.operatorSide) setOperatorSide(layout.operatorSide);
     if (layout.operatorDistance) setOperatorDistance(layout.operatorDistance);
     setCustomOperatorPos(layout.operatorSide === 'custom' ? (layout.operatorPosition ?? null) : null);
+    // Everything else drawn on the map (absent on layouts saved before it was kept).
+    if (layout.includeOperatorInBarricade !== undefined) setIncludeOperatorInBarricade(layout.includeOperatorInBarricade);
+    if (Array.isArray(layout.textAnnotations)) setTextAnnotations(layout.textAnnotations);
+    if (Array.isArray(layout.arrowAnnotations)) setArrowAnnotations(layout.arrowAnnotations);
+    if (layout.measurePointA !== undefined) setMeasurePointA(layout.measurePointA ?? null);
+    if (layout.measurePointB !== undefined) setMeasurePointB(layout.measurePointB ?? null);
+    if (layout.tileLayerType) setTileLayerType(layout.tileLayerType);
+    if (layout.zoom && mapInstance.current) {
+      mapInstance.current.closePopup();
+      mapInstance.current.setView([layout.center.lat, layout.center.lng], layout.zoom);
+    }
   };
 
   // Capture Map Area Snapshot and Open PDF/Inspection Report Modal

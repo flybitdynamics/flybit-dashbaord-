@@ -25,6 +25,9 @@ export function ExpenseDialog({
   onDelete,
   canDelete = true,
   onClose,
+  expenses = [],
+  canRemoveExisting = false,
+  onRemoveExisting,
 }: {
   expense: Expense | null;
   shows: Show[];
@@ -35,6 +38,10 @@ export function ExpenseDialog({
   onDelete: (expense: Expense) => void;
   canDelete?: boolean;
   onClose: () => void;
+  /** Expenses already recorded; the ones for the chosen show are listed below the form. */
+  expenses?: Expense[];
+  canRemoveExisting?: boolean;
+  onRemoveExisting?: (expense: Expense) => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => {
     const base = toDraft(expense);
@@ -202,7 +209,100 @@ export function ExpenseDialog({
             onRemove={() => set("receiptUrl", "")}
           />
         </div>
+
+        <ExistingExpenses
+          expenses={expenses.filter((x) => x.showId === draft.showId && x.id !== expense?.id)}
+          title={
+            draft.showId
+              ? `Already added for ${shows.find((s) => s.id === draft.showId)?.client || "this show"}`
+              : "Already added as general overhead"
+          }
+          canRemove={canRemoveExisting && !!onRemoveExisting}
+          onRemove={onRemoveExisting}
+        />
       </form>
     </Modal>
+  );
+}
+
+const shortDate = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+
+/** The expenses already recorded against the show being expensed, newest first. */
+function ExistingExpenses({
+  expenses,
+  title,
+  canRemove,
+  onRemove,
+}: {
+  expenses: Expense[];
+  title: string;
+  canRemove: boolean;
+  onRemove?: (expense: Expense) => void;
+}) {
+  const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
+  const total = sorted.reduce((sum, x) => sum + (x.amount || 0), 0);
+  return (
+    <div className="sm:col-span-2 flex flex-col gap-2 border-t border-neutral-100 pt-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">{title}</span>
+        {sorted.length > 0 && (
+          <span className="tnum font-mono text-xs text-neutral-600">
+            {sorted.length} {sorted.length === 1 ? "expense" : "expenses"} · {formatMoney(total)}
+          </span>
+        )}
+      </div>
+      {sorted.length === 0 ? (
+        <p className="rounded-lg bg-neutral-50 px-3 py-3 text-xs text-neutral-500">Nothing added yet. This will be the first.</p>
+      ) : (
+        <div className="overflow-hidden rounded-lg ring-1 ring-neutral-200">
+          <table className="w-full text-left text-[13px]">
+            <thead className="bg-neutral-50 text-[11px] uppercase tracking-wider text-neutral-500">
+              <tr>
+                <th className="px-3 py-2 font-medium">Date</th>
+                <th className="px-3 py-2 font-medium">Category</th>
+                <th className="px-3 py-2 font-medium">Paid to · description</th>
+                <th className="px-3 py-2 text-right font-medium">Amount</th>
+                <th className="w-px px-2 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((x) => (
+                <tr key={x.id} className="border-t border-neutral-100 align-top">
+                  <td className="tnum whitespace-nowrap px-3 py-2 font-mono text-xs text-neutral-600">
+                    {x.date ? shortDate.format(new Date(`${x.date}T00:00:00`)) : "—"}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-neutral-700">{EXPENSE_CATEGORIES[x.category] ?? x.category}</td>
+                  <td className="px-3 py-2 text-neutral-700">
+                    {x.paidTo && <span className="font-medium text-neutral-900">{x.paidTo}</span>}
+                    {x.paidTo && x.description && " · "}
+                    {x.description || (!x.paidTo && <span className="text-neutral-400">—</span>)}
+                    {x.receiptUrl && (
+                      <a href={x.receiptUrl} target="_blank" rel="noreferrer" className="ml-1.5 text-xs text-sky-700 underline">
+                        receipt
+                      </a>
+                    )}
+                  </td>
+                  <td className="tnum whitespace-nowrap px-3 py-2 text-right font-mono text-neutral-900">{formatMoney(x.amount)}</td>
+                  <td className="px-2 py-1.5 text-right">
+                    {canRemove && (
+                      <button
+                        type="button"
+                        title="Delete this expense"
+                        onClick={() => {
+                          if (window.confirm(`Delete the ${formatMoney(x.amount)} ${EXPENSE_CATEGORIES[x.category] ?? ""} expense? This cannot be undone.`)) onRemove?.(x);
+                        }}
+                        className="rounded px-1.5 py-0.5 text-xs text-neutral-400 hover:bg-red-50 hover:text-red-600"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

@@ -38,6 +38,7 @@ export function CalendarView() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const team = useSyncExternalStore(teamSubscribe, teamSnapshot, teamServerSnapshot);
   const payments = useMemo(() => state?.payments ?? [], [state]);
+  const expenses = useMemo(() => state?.expenses ?? [], [state]);
   const shows = useMemo(() => state?.shows ?? [], [state]);
   const clients = useMemo(() => state?.clients ?? [], [state]);
   const members = useMemo(() => team?.members ?? [], [team]);
@@ -90,6 +91,9 @@ export function CalendarView() {
           team={members}
           showId={dialog.show.id}
           canDelete={false}
+          expenses={expenses}
+          canRemoveExisting={can("finance", "delete")}
+          onRemoveExisting={(expense) => removeExpense(expense.id)}
           onSave={(draft, id) => {
             upsertExpense(draft, id);
             setDialog({ kind: "detail", show: dialog.show });

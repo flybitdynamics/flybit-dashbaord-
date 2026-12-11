@@ -139,6 +139,14 @@ export interface ShowLayout {
   operatorSide?: string;
   operatorDistance?: number;
   operatorPosition?: { lat: number; lng: number } | null;
+  includeOperatorInBarricade?: boolean;
+  /** Text labels and arrows drawn on the map, as the planner keeps them. */
+  textAnnotations?: Array<Record<string, unknown>>;
+  arrowAnnotations?: Array<Record<string, unknown>>;
+  measurePointA?: { lat: number; lng: number } | null;
+  measurePointB?: { lat: number; lng: number } | null;
+  tileLayerType?: string;
+  zoom?: number | null;
 }
 
 /** One lookup on the DigitalSky airspace map (digitalsky.aai.aero). */
