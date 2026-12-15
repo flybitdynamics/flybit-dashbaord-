@@ -175,7 +175,34 @@ export function tidyGpu(raw: string): string {
     .replace(/\s{2,}/g, " ")
     .replace(/[\s,]+$/, "")
     .trim();
-  return s === "Apple GPU" ? "Apple GPU (Safari hides the model)" : s;
+  if (s === "Apple GPU") return "Apple GPU (Safari hides the model)";
+  // Brave and some privacy settings hand back a made-up or generic name.
+  if (!s || /^(Brave|Mozilla|WebKit|Google SwiftShader|Disabled)\b/i.test(s) || !/[\d]|Graphics|GPU|Radeon|GeForce|Adreno|Mali|PowerVR/i.test(s))
+    return "Hidden by the browser";
+  return s;
+}
+
+/** Graphics chips only found in phones and tablets. */
+const MOBILE_GPU = /Adreno|Mali|PowerVR|Xclipse|Immortalis|Maleoon|Apple A\d/i;
+
+/** Phones on "Desktop site" (and some tablets by default) claim to be a Linux
+ *  PC, and iPads claim to be a Mac. The graphics chip, touch screen and
+ *  screen size give them away; this puts the right device back. */
+export function correctDevice(
+  d: { device: string; browser: string },
+  gpu: string,
+  platform: string,
+): { device: string; browser: string; fixedOs?: string } {
+  const touch = navigator.maxTouchPoints > 1;
+  const short = Math.min(screen.width, screen.height);
+  const brave = (navigator as Navigator & { brave?: unknown }).brave !== undefined;
+  const browser = brave ? d.browser.replace(/^Chrome/, "Brave") : d.browser;
+  const androidHint = platform === "Android" || (MOBILE_GPU.test(gpu) && !/Windows Adreno|X1-/i.test(gpu));
+  if (d.device === "Linux PC" && (androidHint || (touch && short < 900))) {
+    return { device: short < 600 ? "Android phone" : "Android tablet", browser, fixedOs: "Android" };
+  }
+  if (d.device === "Mac" && touch) return { device: "iPad", browser, fixedOs: "iPadOS" };
+  return { ...d, browser };
 }
 
 /** The IP address this browser reaches the desk from, and roughly where it is. */
@@ -193,12 +220,13 @@ async function whereAmI(): Promise<{ ip: string; location: string; isp: string }
 
 type UaData = {
   platform?: string;
+  mobile?: boolean;
   getHighEntropyValues?: (hints: string[]) => Promise<{ platformVersion?: string; model?: string }>;
 };
 
 /** The operating system with its version, and the device model where the
  *  browser shares it. Browsers never reveal the computer's own name. */
-export async function deviceDetails(): Promise<{ os: string; model: string }> {
+export async function deviceDetails(): Promise<{ os: string; model: string; platform: string }> {
   const ua = navigator.userAgent;
   let os = "";
   let model = "";
@@ -216,18 +244,21 @@ export async function deviceDetails(): Promise<{ os: string; model: string }> {
 
   // Chrome and Edge share more on request: the real OS version and phone model.
   const data = (navigator as Navigator & { userAgentData?: UaData }).userAgentData;
+  const platform = data?.platform ?? "";
+  if (platform === "Android" && !/Android/.test(os)) os = "Android";
   if (data?.getHighEntropyValues) {
     try {
       const v = await data.getHighEntropyValues(["platformVersion", "model"]);
       const major = parseInt(v.platformVersion?.split(".")[0] ?? "", 10);
       if (os === "macOS" && major) os = `macOS ${major}`;
       if (os === "Windows" && !Number.isNaN(major)) os = major >= 13 ? "Windows 11" : "Windows 10";
+      if (os === "Android" && major) os = `Android ${major}`;
       if (v.model) model = v.model;
     } catch {
       /* not shared */
     }
   }
-  return { os, model: friendlyModel(model) };
+  return { os, model: friendlyModel(model), platform };
 }
 
 const keyFor = (uid: string) => `flybit_session_${uid}`;
@@ -289,15 +320,19 @@ async function register(
   const now = new Date().toISOString();
   let id = storedId(user.uid);
   try {
-    const [details, where] = await Promise.all([deviceDetails(), whereAmI()]);
-    const extra = { gpu: graphicsChip(), ...(where ?? {}) };
+    const [{ platform, ...details }, where] = await Promise.all([deviceDetails(), whereAmI()]);
+    const gpu = graphicsChip();
+    const { fixedOs, ...described } = correctDevice(describeDevice(navigator.userAgent), gpu, platform);
+    if (fixedOs && !details.os.startsWith(fixedOs)) details.os = fixedOs;
+    if (!details.model && described.device === "iPad") details.model = appleModel("iPad");
+    const extra = { gpu, ...(where ?? {}) };
     const existing = id ? await getDoc(doc(db, SESSIONS, id)) : null;
     if (id && existing?.exists() && !existing.data().revoked) {
       // Keep the description current: browsers update, and older sessions lack the details.
       await updateDoc(doc(db, SESSIONS, id), {
         lastSeen: now,
         email: profile.email || user.email || existing.data().email || "",
-        ...describeDevice(navigator.userAgent),
+        ...described,
         ...details,
         ...extra,
       });
@@ -307,7 +342,7 @@ async function register(
         uid: user.uid,
         name: profile.name || user.email || "",
         email: profile.email || user.email || "",
-        ...describeDevice(navigator.userAgent),
+        ...described,
         ...details,
         ...extra,
         signedInAt: now,

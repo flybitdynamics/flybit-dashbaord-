@@ -152,7 +152,7 @@ export function ActiveSessions({ everyone = false }: { everyone?: boolean }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm">
                           <span className="font-medium text-neutral-900">
-                            {s.label || (s.model ? s.model : `${s.browser} on ${s.device}`)}
+                            {s.label || s.model || `${s.browser} on ${s.device}`}
                           </span>
                           {(s.uid === uid || everyone) && (
                             <button
