@@ -167,6 +167,9 @@ export function SignInScreen({ state }: { state: AuthState }) {
           <button type="button" onClick={() => go("reset")} className="text-xs text-neutral-500 hover:text-neutral-900">
             Forgot password?
           </button>
+          <p className="text-center text-[11px] leading-snug text-neutral-400">
+            For security, the desk records the device, browser, IP address and approximate location you sign in from.
+          </p>
         </form>
       )}
 

@@ -36,6 +36,20 @@ export interface DeviceSession {
   device: string;
   /** "Chrome 131" */
   browser: string;
+  /** "macOS 15", "Windows 11", "Android 14", "iOS 18.2" — when the browser says. */
+  os?: string;
+  /** The phone or tablet model, e.g. "SM-S918B", when the browser says. */
+  model?: string;
+  /** A name the person gave this device, e.g. "Office laptop". */
+  label?: string;
+  /** The graphics chip, e.g. "Apple M2" or "NVIDIA GeForce RTX 3060". */
+  gpu?: string;
+  /** The internet address it last signed in or opened the desk from. */
+  ip?: string;
+  /** Roughly where that address is, e.g. "Ahmedabad, Gujarat, India". */
+  location?: string;
+  /** The internet provider, e.g. "Reliance Jio". */
+  isp?: string;
   signedInAt: string;
   lastSeen: string;
   /** Set when someone ends this session; the device then signs out. */
@@ -76,6 +90,144 @@ export function describeDevice(ua: string): { device: string; browser: string } 
     pick(/Version\/([\d.]+).*Safari/, "Safari") ??
     "Browser";
   return { device, browser };
+}
+
+/** Turns a phone's model code into the name people know it by, where the
+ *  code follows a known pattern; otherwise the code is kept as it is. */
+export function friendlyModel(code: string): string {
+  const c = code.trim();
+  if (!c) return "";
+  const sm = c.match(/^SM-([A-Z])(\d)(\d)(\d)/i);
+  if (sm) {
+    const [, series, a, b, c3] = sm;
+    const s = series.toUpperCase();
+    if (s === "S" && a === "9") {
+      // SM-S911 Galaxy S23, SM-S916 S23+, SM-S918 S23 Ultra, SM-S921 S24…
+      const gen = { "0": 22, "1": 23, "2": 24, "3": 25, "4": 26 }[b];
+      const tier = { "1": "", "6": "+", "8": " Ultra", "7": " FE", "0": "" }[c3] ?? "";
+      if (gen) return `Samsung Galaxy S${gen}${tier}`;
+    }
+    if (s === "F" && a === "9") return "Samsung Galaxy Z Fold";
+    if (s === "F" && a === "7") return "Samsung Galaxy Z Flip";
+    if (s === "A" || s === "M" || s === "F" || s === "E") return `Samsung Galaxy ${s}${a}${b}`;
+    if (s === "X" || s === "T" || s === "P") return "Samsung Galaxy Tab";
+    return `Samsung ${c}`;
+  }
+  if (/^Pixel/i.test(c)) return `Google ${c}`;
+  if (/^RMX/i.test(c)) return `Realme ${c}`;
+  if (/^CPH/i.test(c)) return `OPPO / OnePlus ${c}`;
+  if (/^(V2\d{3}|I2\d{3})/i.test(c)) return `vivo ${c}`;
+  if (/^(Redmi|POCO|Mi )/i.test(c)) return `Xiaomi ${c}`;
+  if (/^(moto|XT\d)/i.test(c)) return `Motorola ${c}`;
+  if (/^(Nokia|TA-)/i.test(c)) return `Nokia ${c}`;
+  if (/^(ONEPLUS|[A-Z]{2}\d{4}$)/i.test(c)) return /^ONEPLUS/i.test(c) ? c.replace(/^ONEPLUS/i, "OnePlus") : c;
+  return c;
+}
+
+/** iPhones and iPads never name their model; their screen size narrows it down. */
+function appleModel(device: string): string {
+  if (device !== "iPhone" && device !== "iPad") return "";
+  const w = Math.min(screen.width, screen.height);
+  const h = Math.max(screen.width, screen.height);
+  if (device === "iPad") return h >= 1366 ? 'iPad Pro 12.9" / 13"' : h >= 1180 ? "iPad Air / iPad Pro 11\"" : "iPad";
+  const sizes: Record<string, string> = {
+    "440x956": "iPhone 16 Pro Max",
+    "402x874": "iPhone 16 Pro",
+    "430x932": "iPhone 14/15 Pro Max or Plus",
+    "393x852": "iPhone 14/15/16 or Pro",
+    "428x926": "iPhone 12/13 Pro Max or 14 Plus",
+    "390x844": "iPhone 12/13/14",
+    "375x812": "iPhone X/XS/11 Pro or mini",
+    "414x896": "iPhone XR/11 or XS Max",
+    "414x736": "iPhone 6/7/8 Plus",
+    "375x667": "iPhone SE / 6/7/8",
+  };
+  return sizes[`${w}x${h}`] ?? "";
+}
+
+/** The graphics chip's name, as WebGL reports it, tidied up. */
+export function graphicsChip(): string {
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")) as WebGLRenderingContext | null;
+    if (!gl) return "";
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const raw = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return tidyGpu(raw);
+  } catch {
+    return "";
+  }
+}
+
+export function tidyGpu(raw: string): string {
+  let s = raw.trim();
+  // "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"
+  const metal = s.match(/Metal Renderer: ([^,)]+)/);
+  if (metal) return metal[1].trim();
+  // "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  const angle = s.match(/^ANGLE \([^,]+, (.+?)(?:, [^,]+)?\)$/);
+  if (angle) s = angle[1];
+  s = s
+    .replace(/\(0x[0-9a-f]+\)/gi, "")
+    .replace(/Direct3D\S*|vs_\S+|ps_\S+|D3D\d+\S*/g, "")
+    .replace(/OpenGL Engine|OpenGL ES.*$|\(TM\)|\(R\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[\s,]+$/, "")
+    .trim();
+  return s === "Apple GPU" ? "Apple GPU (Safari hides the model)" : s;
+}
+
+/** The IP address this browser reaches the desk from, and roughly where it is. */
+async function whereAmI(): Promise<{ ip: string; location: string; isp: string } | null> {
+  try {
+    const res = await fetch("/api/whereami", { cache: "no-store", signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const w = (await res.json()) as { ip?: string; city?: string; region?: string; country?: string; isp?: string };
+    const location = [w.city, w.region, w.country].filter((v, i, a) => v && a.indexOf(v) === i).join(", ");
+    return { ip: w.ip ?? "", location, isp: w.isp ?? "" };
+  } catch {
+    return null;
+  }
+}
+
+type UaData = {
+  platform?: string;
+  getHighEntropyValues?: (hints: string[]) => Promise<{ platformVersion?: string; model?: string }>;
+};
+
+/** The operating system with its version, and the device model where the
+ *  browser shares it. Browsers never reveal the computer's own name. */
+export async function deviceDetails(): Promise<{ os: string; model: string }> {
+  const ua = navigator.userAgent;
+  let os = "";
+  let model = "";
+  const ios = ua.match(/(?:iPhone|iPad|iPod).*? OS (\d+)[_.](\d+)/);
+  const android = ua.match(/Android (\d+(?:\.\d+)?)/);
+  if (ios) os = `iOS ${ios[1]}.${ios[2]}`;
+  else if (android) os = `Android ${android[1]}`;
+  else if (/Macintosh|Mac OS X/.test(ua)) os = "macOS";
+  else if (/Windows/.test(ua)) os = "Windows";
+  else if (/CrOS/.test(ua)) os = "ChromeOS";
+  else if (/Linux/.test(ua)) os = "Linux";
+  const am = ua.match(/Android [\d.]+; (?:[a-z]{2}[-_][a-z]{2}; )?([^;)]+?)(?: Build|\))/i);
+  if (am && am[1].trim() !== "K") model = am[1].trim();
+  if (!model) model = appleModel(describeDevice(ua).device);
+
+  // Chrome and Edge share more on request: the real OS version and phone model.
+  const data = (navigator as Navigator & { userAgentData?: UaData }).userAgentData;
+  if (data?.getHighEntropyValues) {
+    try {
+      const v = await data.getHighEntropyValues(["platformVersion", "model"]);
+      const major = parseInt(v.platformVersion?.split(".")[0] ?? "", 10);
+      if (os === "macOS" && major) os = `macOS ${major}`;
+      if (os === "Windows" && !Number.isNaN(major)) os = major >= 13 ? "Windows 11" : "Windows 10";
+      if (v.model) model = v.model;
+    } catch {
+      /* not shared */
+    }
+  }
+  return { os, model: friendlyModel(model) };
 }
 
 const keyFor = (uid: string) => `flybit_session_${uid}`;
@@ -137,9 +289,18 @@ async function register(
   const now = new Date().toISOString();
   let id = storedId(user.uid);
   try {
+    const [details, where] = await Promise.all([deviceDetails(), whereAmI()]);
+    const extra = { gpu: graphicsChip(), ...(where ?? {}) };
     const existing = id ? await getDoc(doc(db, SESSIONS, id)) : null;
     if (id && existing?.exists() && !existing.data().revoked) {
-      await updateDoc(doc(db, SESSIONS, id), { lastSeen: now });
+      // Keep the description current: browsers update, and older sessions lack the details.
+      await updateDoc(doc(db, SESSIONS, id), {
+        lastSeen: now,
+        email: profile.email || user.email || existing.data().email || "",
+        ...describeDevice(navigator.userAgent),
+        ...details,
+        ...extra,
+      });
     } else {
       id = newId();
       const session: Omit<DeviceSession, "id"> = {
@@ -147,6 +308,8 @@ async function register(
         name: profile.name || user.email || "",
         email: profile.email || user.email || "",
         ...describeDevice(navigator.userAgent),
+        ...details,
+        ...extra,
         signedInAt: now,
         lastSeen: now,
       };
@@ -220,6 +383,13 @@ export async function revokeSession(id: string, by: string): Promise<void> {
   const db = getDb();
   if (!db) return;
   await updateDoc(doc(db, SESSIONS, id), { revoked: true, revokedBy: by });
+}
+
+/** Gives a device a name of its own; an empty name goes back to the browser and device. */
+export async function renameSession(id: string, label: string): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  await updateDoc(doc(db, SESSIONS, id), { label: label.trim().slice(0, 60) });
 }
 
 /** Who ended this browser's last session, for the sign-in screen. */

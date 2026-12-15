@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DeviceSession, ONLINE_MS, currentSessionId, revokeSession, watchSessions } from "../../lib/sessions";
+import { DeviceSession, ONLINE_MS, currentSessionId, renameSession, revokeSession, watchSessions } from "../../lib/sessions";
 import { useAuth } from "../AuthProvider";
 
 const stamp = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -66,6 +66,19 @@ export function ActiveSessions({ everyone = false }: { everyone?: boolean }) {
       await Promise.all(targets.map((s) => revokeSession(s.id, s.uid === uid ? by : byLabel)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign that device out.");
+    }
+  }
+
+  async function rename(s: DeviceSession) {
+    const next = window.prompt(
+      `Name this device (for example "Office laptop" or "Vivek's iPhone").\nLeave empty to show "${s.browser} on ${s.device}".`,
+      s.label ?? "",
+    );
+    if (next === null) return;
+    try {
+      await renameSession(s.id, next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rename that device.");
     }
   }
 
@@ -139,22 +152,76 @@ export function ActiveSessions({ everyone = false }: { everyone?: boolean }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm">
                           <span className="font-medium text-neutral-900">
-                            {s.browser} on {s.device}
+                            {s.label || (s.model ? s.model : `${s.browser} on ${s.device}`)}
                           </span>
+                          {(s.uid === uid || everyone) && (
+                            <button
+                              type="button"
+                              onClick={() => void rename(s)}
+                              title="Give this device a name you will recognise"
+                              className="rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-100 hover:text-neutral-800"
+                            >
+                              {s.label ? "Rename" : "Name it"}
+                            </button>
+                          )}
                           {mine && (
                             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                               THIS DEVICE
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-neutral-500">
+                        <dl className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-600">
+                          <div className="flex gap-1">
+                            <dt className="text-neutral-400">Account</dt>
+                            <dd className="font-medium text-neutral-800">{s.email || "—"}</dd>
+                          </div>
+                          <div className="flex gap-1">
+                            <dt className="text-neutral-400">Browser</dt>
+                            <dd>{s.browser}</dd>
+                          </div>
+                          <div className="flex gap-1">
+                            <dt className="text-neutral-400">Device</dt>
+                            <dd>
+                              {s.device}
+                              {s.model ? ` · ${s.model}` : ""}
+                            </dd>
+                          </div>
+                          {s.os && (
+                            <div className="flex gap-1">
+                              <dt className="text-neutral-400">System</dt>
+                              <dd>{s.os}</dd>
+                            </div>
+                          )}
+                          {s.gpu && (
+                            <div className="flex gap-1">
+                              <dt className="text-neutral-400">Graphics</dt>
+                              <dd>{s.gpu}</dd>
+                            </div>
+                          )}
+                          {s.ip && (
+                            <div className="flex gap-1">
+                              <dt className="text-neutral-400">IP</dt>
+                              <dd className="tnum font-mono">{s.ip}</dd>
+                            </div>
+                          )}
+                          {(s.location || s.isp) && (
+                            <div className="flex gap-1">
+                              <dt className="text-neutral-400">Location</dt>
+                              <dd>
+                                {s.location || "Unknown"}
+                                {s.isp ? ` · ${s.isp}` : ""}
+                                <span className="text-neutral-400"> (approx.)</span>
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+                        <div className="mt-0.5 text-xs text-neutral-500">
                           <span className={seen.online ? "font-medium text-emerald-700" : ""}>
                             {seen.online && <span className="mr-1 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />}
                             {seen.text}
                           </span>
                           {" · signed in "}
                           {stamp.format(new Date(s.signedInAt))}
-                          {everyone && s.email ? ` · ${s.email}` : ""}
                         </div>
                       </div>
                       {!mine && (
