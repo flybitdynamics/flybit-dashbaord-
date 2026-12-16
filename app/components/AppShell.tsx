@@ -194,6 +194,16 @@ const NAV = [
     ),
   },
   {
+    href: "/zone-map",
+    label: "Zone Map",
+    icon: (
+      <svg viewBox="0 0 20 20" className="size-[18px]" {...stroke}>
+        <path d="M10 17.5s5.5-5.2 5.5-9.3a5.5 5.5 0 0 0-11 0c0 4.1 5.5 9.3 5.5 9.3Z" />
+        <circle cx="10" cy="8.2" r="2" />
+      </svg>
+    ),
+  },
+  {
     href: "/settings",
     label: "Settings",
     icon: (
@@ -340,6 +350,7 @@ const MODULE_OF: Record<string, Module | null> = {
   "/finance": "finance",
   "/team": "team",
   "/maps": "maps",
+  "/zone-map": "zoneMap",
   "/pdf-editor": "pdfEditor",
   "/permission-emails": "documents",
   "/settings": null,
@@ -545,7 +556,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* ---------------- FIXED MOBILE BOTTOM NAVIGATION (< md) ---------------- */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 flex h-16 border-t border-neutral-200 bg-white/95 shadow-lg backdrop-blur-md md:hidden">
-        {nav.filter((item) => !["/pilots", "/quotations", "/invoices", "/receipts", "/purchase-orders", "/work-orders", "/permission-emails", "/pdf-editor", "/maps", "/team", "/settings"].includes(item.href)).map((item) => {
+        {nav.filter((item) => !["/pilots", "/quotations", "/invoices", "/receipts", "/purchase-orders", "/work-orders", "/permission-emails", "/pdf-editor", "/maps", "/zone-map", "/team", "/settings"].includes(item.href)).map((item) => {
           const active =
             item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (

@@ -18,6 +18,9 @@ const CAPTION = 132;
 /** Zoom 15 is about 4 m a pixel in India — the image spans 3–4 km, enough to
  *  see the venue and what is around it. */
 const ZOOM = 15;
+/** Esri's satellite imagery, for a satellite view of the venue. */
+const SATELLITE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SATELLITE_ATTRIBUTION = "Imagery © Esri, Maxar, Earthstar Geographics";
 const TILE = 256;
 /** Any XYZ raster tile server works; set MAP_TILE_URL (with {z}, {x}, {y})
  *  and MAP_TILE_ATTRIBUTION to use another. OpenStreetMap's own server
@@ -71,6 +74,22 @@ export interface ZoneMapInput {
   zone: Zone;
   details: string[];
   checkedAt: Date;
+  /** A name for the place, shown as the heading. */
+  label?: string;
+  /** For an area check: how far around the point was checked, in metres… */
+  radius?: number;
+  /** …and each spot checked, drawn as a coloured dot. */
+  samples?: Array<{ lat: number; lon: number; zone?: Zone }>;
+  /** Street map (default) or satellite imagery underneath. */
+  base?: "street" | "satellite";
+}
+
+/** Close enough to see the venue, far enough to fit the whole checked area. */
+function zoomFor(radius = 0): number {
+  if (radius > 1200) return 13;
+  if (radius > 600) return 14;
+  if (radius > 0 && radius <= 300) return 16; // a small area, closer in
+  return ZOOM;
 }
 
 /** Web Mercator: where a point sits, in pixels, on the whole world at `zoom`. */
@@ -85,7 +104,7 @@ function worldPixel(lat: number, lon: number, zoom: number): [number, number] {
 /** Over IPv4 (see the agent): tile servers publish IPv6 addresses first,
  *  and on a network without an IPv6 route Node waits on those until it
  *  times out. */
-function download(url: string): Promise<Buffer> {
+export function download(url: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
@@ -110,8 +129,8 @@ function download(url: string): Promise<Buffer> {
 /** The zone layers over the map, as SVG the size of the map area. Each tile's
  *  shapes are clipped to that tile, so the edges a tile server adds where it
  *  cuts a shape never show as lines. */
-async function zoneOverlay(left: number, top: number, width: number, height: number): Promise<string> {
-  const scale = TILE * 2 ** (ZOOM - ZONE_ZOOM); // one zone tile, in image pixels
+async function zoneOverlay(left: number, top: number, width: number, height: number, zoom = ZOOM, tint = true): Promise<string> {
+  const scale = TILE * 2 ** (zoom - ZONE_ZOOM); // one zone tile, in image pixels
   const tiles: Array<{ x: number; y: number }> = [];
   for (let x = Math.floor(left / scale); x <= Math.floor((left + width - 1) / scale); x++) {
     for (let y = Math.floor(top / scale); y <= Math.floor((top + height - 1) / scale); y++) tiles.push({ x, y });
@@ -155,7 +174,8 @@ async function zoneOverlay(left: number, top: number, width: number, height: num
   const clips = tiles
     .map(({ x, y }, i) => `<clipPath id="t${i}"><rect x="${x * scale - left}" y="${y * scale - top}" width="${scale}" height="${scale}"/></clipPath>`)
     .join("");
-  const drawn = ZONE_LAYERS.flatMap((layer) =>
+  // Over satellite imagery the all-over green state tint only hides the ground.
+  const drawn = ZONE_LAYERS.filter((layer) => tint || !(layer.source === "state" && layer.fill)).flatMap((layer) =>
     (shapes.get(layer.source) ?? []).flatMap((d, i) =>
       d
         ? [
@@ -171,8 +191,8 @@ async function zoneOverlay(left: number, top: number, width: number, height: num
 
 /** One tile, or null — a missing tile leaves a grey square rather than
  *  losing the whole image. */
-async function fetchTile(x: number, y: number): Promise<Buffer | null> {
-  const url = TILE_URL.replace("{z}", String(ZOOM)).replace("{x}", String(x)).replace("{y}", String(y));
+async function fetchTile(x: number, y: number, zoom = ZOOM, template = TILE_URL): Promise<Buffer | null> {
+  const url = template.replace("{z}", String(zoom)).replace("{x}", String(x)).replace("{y}", String(y));
   // One retry: a tile server under load drops the odd request.
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
@@ -231,9 +251,21 @@ const timeFormat = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
 });
 
-export async function renderZoneMap({ lat, lon, zone, details, checkedAt }: ZoneMapInput): Promise<Buffer> {
+export async function renderZoneMap({
+  lat,
+  lon,
+  zone,
+  details,
+  checkedAt,
+  label,
+  radius = 0,
+  samples = [],
+  base = "street",
+}: ZoneMapInput): Promise<Buffer> {
   const mapHeight = HEIGHT - CAPTION;
-  const [px, py] = worldPixel(lat, lon, ZOOM);
+  const zoom = zoomFor(radius);
+  const satellite = base === "satellite";
+  const [px, py] = worldPixel(lat, lon, zoom);
   const left = Math.round(px - WIDTH / 2);
   const top = Math.round(py - mapHeight / 2);
 
@@ -245,8 +277,8 @@ export async function renderZoneMap({ lat, lon, zone, details, checkedAt }: Zone
   const tiles: Array<{ x: number; y: number }> = [];
   for (let x = firstX; x <= lastX; x++) for (let y = firstY; y <= lastY; y++) tiles.push({ x, y });
   const [images, overlay] = await Promise.all([
-    Promise.all(tiles.map(({ x, y }) => fetchTile(x, y))),
-    zoneOverlay(left, top, WIDTH, mapHeight),
+    Promise.all(tiles.map(({ x, y }) => fetchTile(x, y, zoom, satellite ? SATELLITE_URL : TILE_URL))),
+    zoneOverlay(left, top, WIDTH, mapHeight, zoom, !satellite),
   ]);
   if (images.every((image) => !image)) throw new Error("No map tiles could be loaded.");
 
@@ -261,6 +293,22 @@ export async function renderZoneMap({ lat, lon, zone, details, checkedAt }: Zone
     )
     .png()
     .toBuffer();
+
+  // The checked area: its edge, and a dot for every spot checked.
+  const metresPerPixel = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+  const dot = (z?: Zone) => (z ? ZONE_STYLE[z].fill : "#737373");
+  const areaSvg =
+    radius > 0
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${mapHeight}">
+    <circle cx="${px - left}" cy="${py - top}" r="${(radius / metresPerPixel).toFixed(1)}" fill="${ZONE_STYLE[zone].fill}" fill-opacity="0.08" stroke="${ZONE_STYLE[zone].fill}" stroke-width="3" stroke-dasharray="10 6"/>
+    ${samples
+      .map((s) => {
+        const [sx, sy] = worldPixel(s.lat, s.lon, zoom);
+        return `<circle cx="${(sx - left).toFixed(1)}" cy="${(sy - top).toFixed(1)}" r="6" fill="${dot(s.zone)}" stroke="#fff" stroke-width="2"/>`;
+      })
+      .join("")}
+  </svg>`
+      : "";
 
   const style = ZONE_STYLE[zone];
   const pillWidth = 150;
@@ -278,10 +326,15 @@ export async function renderZoneMap({ lat, lon, zone, details, checkedAt }: Zone
   const textWidth = WIDTH - 40;
   const [pill, heading, where, areas, credit] = await Promise.all([
     textImage(style.label, 15, "#ffffff", pillWidth),
-    textImage("DigitalSky airspace check (digitalsky.aai.aero)", 17, "#111827", textWidth - pillWidth - 16),
-    textImage(`${lat.toFixed(6)}, ${lon.toFixed(6)}  ·  checked ${timeFormat.format(checkedAt)} IST`, 14, "#525252", textWidth),
+    textImage(label || "DigitalSky airspace check (digitalsky.aai.aero)", 17, "#111827", textWidth - pillWidth - 16),
+    textImage(
+      `${lat.toFixed(6)}, ${lon.toFixed(6)}${radius > 0 ? `  ·  area ${radius >= 1000 ? `${radius / 1000} km` : `${radius} m`} around, ${samples.length} spots` : ""}  ·  checked ${timeFormat.format(checkedAt)} IST`,
+      14,
+      "#525252",
+      textWidth,
+    ),
     textImage(restricted, 13, "#404040", textWidth),
-    textImage(`${TILE_ATTRIBUTION}  ·  Zones: DigitalSky airspace map (AAI)`, 11, "#a3a3a3", textWidth),
+    textImage(`${satellite ? SATELLITE_ATTRIBUTION : TILE_ATTRIBUTION}  ·  Zones: DigitalSky airspace map (AAI)`, 11, "#a3a3a3", textWidth),
   ]);
   const pillMeta = await sharp(pill).metadata();
 
@@ -291,6 +344,7 @@ export async function renderZoneMap({ lat, lon, zone, details, checkedAt }: Zone
     .composite([
       { input: map, left: 0, top: 0 },
       { input: Buffer.from(overlay), left: 0, top: 0 },
+      ...(areaSvg ? [{ input: Buffer.from(areaSvg), left: 0, top: 0 }] : []),
       // The pin's tip is the point.
       { input: Buffer.from(PIN), left: Math.round(WIDTH / 2 - 18), top: Math.round(mapHeight / 2 - 48) },
       { input: Buffer.from(captionSvg), left: 0, top: mapHeight },

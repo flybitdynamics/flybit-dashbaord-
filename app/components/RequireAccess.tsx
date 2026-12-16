@@ -17,6 +17,7 @@ const HREFS: Partial<Record<Module, string>> = {
   team: "/team",
   pdfEditor: "/pdf-editor",
   maps: "/maps",
+  zoneMap: "/zone-map",
   logs: "/logs",
   settings: "/settings",
 };
