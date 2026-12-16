@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { checkArea } from "@/app/lib/zone-area";
 import { renderZoneMap } from "@/app/lib/zone-map";
 import { buildZoneReport, type ReportEntry } from "@/app/lib/zone-report";
+import { eventFor, type EventInput } from "@/app/lib/zone-event";
 
 export const maxDuration = 120;
 
@@ -12,7 +13,7 @@ type Wanted = { lat: number; lon: number; radius?: number; label?: string };
 /** The printable PDF for one or more places: each is checked again on
  *  DigitalSky and drawn on a map with the zones. */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { checks?: Wanted[]; base?: string };
+  const body = (await req.json().catch(() => ({}))) as { checks?: Wanted[]; base?: string; event?: EventInput };
   const wanted = (body.checks ?? []).filter(
     (c) => Number.isFinite(c?.lat) && Number.isFinite(c?.lon) && c.lat >= 6 && c.lat <= 38 && c.lon >= 68 && c.lon <= 98,
   );
@@ -29,9 +30,12 @@ export async function POST(req: Request) {
       const w = wanted[i];
       const label = String(w.label ?? "").slice(0, 120);
       try {
-        const check = await checkArea(Number(w.lat), Number(w.lon), Number(w.radius) || 0);
+        const [check, ev] = await Promise.all([
+          checkArea(Number(w.lat), Number(w.lon), Number(w.radius) || 0),
+          eventFor(Number(w.lat), Number(w.lon), body.event),
+        ]);
         const image = await renderZoneMap({ ...check, label, base });
-        entries[i] = { ...check, label, image };
+        entries[i] = { ...check, label, image, ...ev };
       } catch (err) {
         failures.push(`${label || `${w.lat}, ${w.lon}`}: ${err instanceof Error ? err.message : "failed"}`);
       }

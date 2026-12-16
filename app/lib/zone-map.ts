@@ -1,3 +1,4 @@
+import { hourCells, weatherNote, weatherSummary, weatherTiles, type WeatherResult } from "./weather";
 import "server-only";
 
 import https from "node:https";
@@ -82,6 +83,29 @@ export interface ZoneMapInput {
   samples?: Array<{ lat: number; lon: number; zone?: Zone }>;
   /** Street map (default) or satellite imagery underneath. */
   base?: "street" | "satellite";
+  /** The event this check is for, printed in a band under the caption. */
+  event?: ZoneEvent;
+}
+
+export interface ZoneEvent {
+  client?: string;
+  /** e.g. "Sat, 20 Dec 2026, 8:00 pm" */
+  when?: string;
+  weather?: { level: "good" | "caution" | "no"; label: string; line: string; note?: string };
+  /** The full weather, drawn like the Zone Map's weather card. */
+  forecast?: WeatherResult;
+}
+
+const WHO_BAND = 44;
+const VERDICT_STYLE = {
+  good: { bg: "#059669", fg: "#ffffff" },
+  caution: { bg: "#facc15", fg: "#171717" },
+  no: { bg: "#dc2626", fg: "#ffffff" },
+};
+
+/** Height of the weather card under the caption. */
+function weatherHeight(w: WeatherResult): number {
+  return 16 + 22 + 64 + (weatherNote(w) ? 46 : 0) + 12 + 62 + 30 + 4 * 24 + 6;
 }
 
 /** Close enough to see the venue, far enough to fit the whole checked area. */
@@ -261,7 +285,12 @@ export async function renderZoneMap({
   radius = 0,
   samples = [],
   base = "street",
+  event,
 }: ZoneMapInput): Promise<Buffer> {
+  const hasEvent = !!(event && (event.client || event.when || event.weather));
+  const forecast = event?.forecast;
+  const eventHeight = hasEvent ? WHO_BAND + (forecast ? weatherHeight(forecast) : 0) : 0;
+  const totalHeight = HEIGHT + eventHeight;
   const mapHeight = HEIGHT - CAPTION;
   const zoom = zoomFor(radius);
   const satellite = base === "satellite";
@@ -311,11 +340,11 @@ export async function renderZoneMap({
       : "";
 
   const style = ZONE_STYLE[zone];
-  const pillWidth = 150;
+  const pillWidth = 230;
   const captionSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${CAPTION}">
     <rect width="${WIDTH}" height="${CAPTION}" fill="#ffffff"/>
     <rect width="${WIDTH}" height="1" fill="#d4d4d4"/>
-    <rect x="20" y="18" width="${pillWidth}" height="30" rx="15" fill="${style.fill}"/>
+    <rect x="20" y="14" width="${pillWidth}" height="42" rx="8" fill="${style.fill}"/>
   </svg>`;
 
   const restricted =
@@ -325,7 +354,7 @@ export async function renderZoneMap({
 
   const textWidth = WIDTH - 40;
   const [pill, heading, where, areas, credit] = await Promise.all([
-    textImage(style.label, 15, "#ffffff", pillWidth),
+    textImage(style.label, 26, "#ffffff", pillWidth - 12),
     textImage(label || "DigitalSky airspace check (digitalsky.aai.aero)", 17, "#111827", textWidth - pillWidth - 16),
     textImage(
       `${lat.toFixed(6)}, ${lon.toFixed(6)}${radius > 0 ? `  ·  area ${radius >= 1000 ? `${radius / 1000} km` : `${radius} m`} around, ${samples.length} spots` : ""}  ·  checked ${timeFormat.format(checkedAt)} IST`,
@@ -338,8 +367,83 @@ export async function renderZoneMap({
   ]);
   const pillMeta = await sharp(pill).metadata();
 
+  // The event band: client and date, then the weather drawn like the Zone Map's weather card.
+  const eventLayers: Array<{ input: Buffer; left: number; top: number }> = [];
+  if (hasEvent && event) {
+    const top = HEIGHT;
+    const shapes: string[] = [`<rect width="${WIDTH}" height="${eventHeight}" fill="#f5f5f5"/><rect width="${WIDTH}" height="1" fill="#d4d4d4"/>`];
+    /** Text at (x, y); "center" centres it on x within `width`. */
+    const put = async (t: string, size: number, color: string, x: number, y: number, width: number, align: "left" | "center" | "right" = "left") => {
+      const img = await textImage(t, size, color, width);
+      const w = (await sharp(img).metadata()).width ?? 0;
+      const left = align === "center" ? x + (width - w) / 2 : align === "right" ? x + width - w : x;
+      eventLayers.push({ input: img, left: Math.round(left), top: Math.round(top + y) });
+    };
+    const who = [event.client ? `Client: ${event.client}` : "", event.when ? `Event: ${event.when}` : ""].filter(Boolean).join("   ·   ");
+    if (who) await put(who, 17, "#111827", 20, 12, textWidth);
+
+    if (forecast) {
+      const W = WIDTH - 40;
+      let y = WHO_BAND + 4;
+      // Card
+      shapes.push(`<rect x="12" y="${WHO_BAND - 2}" width="${WIDTH - 24}" height="${weatherHeight(forecast) - 6}" rx="12" fill="#ffffff" stroke="#e5e5e5"/>`);
+      await put("WEATHER", 12, "#737373", 20, y + 4, 200);
+      await put("Open-Meteo", 11, "#a3a3a3", 20, y + 4, W, "right");
+      y += 22;
+      // Verdict banner
+      const v = VERDICT_STYLE[forecast.verdict.level];
+      shapes.push(`<rect x="20" y="${y}" width="${W}" height="56" rx="8" fill="${v.bg}"/>`);
+      await put((event.weather?.label ?? "").toUpperCase(), 24, v.fg, 32, y + 6, W - 24);
+      await put(forecast.verdict.reasons.join(" · "), 12, v.fg, 32, y + 36, W - 24);
+      y += 64;
+      // Note
+      const note = weatherNote(forecast);
+      if (note) {
+        shapes.push(`<rect x="20" y="${y}" width="${W}" height="38" rx="8" fill="#fffbeb"/>`);
+        await put(note, 13, "#92400e", 32, y + 11, W - 24);
+        y += 46;
+      }
+      y += 4;
+      // Six tiles
+      const tiles = weatherTiles(forecast);
+      const gap = 8;
+      const tw = (W - gap * (tiles.length - 1)) / tiles.length;
+      for (const [n, [k, val]] of tiles.entries()) {
+        const x = 20 + n * (tw + gap);
+        shapes.push(`<rect x="${x.toFixed(1)}" y="${y}" width="${tw.toFixed(1)}" height="56" rx="8" fill="#fafafa"/>`);
+        await put(k, 12, "#737373", x, y + 8, tw, "center");
+        await put(val, 19, "#171717", x, y + 26, tw, "center");
+      }
+      y += 64;
+      await put(weatherSummary(forecast), 13, "#737373", 20, y + 4, W);
+      y += 28;
+      // Hours, across: Time / Wind / Gust / Rain
+      const hours = forecast.hours.slice(0, 11);
+      const labelW = 110;
+      const cw = (W - labelW) / Math.max(hours.length, 1);
+      shapes.push(`<rect x="20" y="${y}" width="${W}" height="${4 * 24}" rx="8" fill="#ffffff" stroke="#f0f0f0"/>`);
+      shapes.push(`<rect x="20" y="${y}" width="${W}" height="24" rx="8" fill="#fafafa"/>`);
+      const sel = hours.findIndex((h) => h.time === forecast.time);
+      if (sel >= 0) shapes.push(`<rect x="${(20 + labelW + sel * cw).toFixed(1)}" y="${y}" width="${cw.toFixed(1)}" height="${4 * 24}" fill="#e5e5e5" opacity="0.7"/>`);
+      const rowNames = ["Time", "Wind km/h", "Gust km/h", "Rain"];
+      for (let r = 0; r < 4; r++) {
+        if (r > 0) shapes.push(`<rect x="20" y="${y + r * 24}" width="${W}" height="1" fill="#f0f0f0"/>`);
+        await put(rowNames[r], 12, "#737373", 30, y + r * 24 + 6, labelW - 10);
+        for (const [n, h] of hours.entries()) {
+          const cell = hourCells(h)[r];
+          await put(cell, 13, n === sel ? "#111827" : r === 0 ? "#525252" : "#262626", 20 + labelW + n * cw, y + r * 24 + 5, cw, "center");
+        }
+      }
+    }
+    eventLayers.unshift({
+      input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${eventHeight}">${shapes.join("")}</svg>`),
+      left: 0,
+      top,
+    });
+  }
+
   return sharp({
-    create: { width: WIDTH, height: HEIGHT, channels: 4, background: "#ffffff" },
+    create: { width: WIDTH, height: totalHeight, channels: 4, background: "#ffffff" },
   })
     .composite([
       { input: map, left: 0, top: 0 },
@@ -348,11 +452,12 @@ export async function renderZoneMap({
       // The pin's tip is the point.
       { input: Buffer.from(PIN), left: Math.round(WIDTH / 2 - 18), top: Math.round(mapHeight / 2 - 48) },
       { input: Buffer.from(captionSvg), left: 0, top: mapHeight },
-      { input: pill, left: 20 + Math.round((pillWidth - (pillMeta.width ?? 0)) / 2), top: mapHeight + 24 },
-      { input: heading, left: 20 + pillWidth + 16, top: mapHeight + 23 },
-      { input: where, left: 20, top: mapHeight + 60 },
-      { input: areas, left: 20, top: mapHeight + 84 },
+      { input: pill, left: 20 + Math.round((pillWidth - (pillMeta.width ?? 0)) / 2), top: mapHeight + 14 + Math.round((42 - (pillMeta.height ?? 0)) / 2) },
+      { input: heading, left: 20 + pillWidth + 16, top: mapHeight + 25 },
+      { input: where, left: 20, top: mapHeight + 64 },
+      { input: areas, left: 20, top: mapHeight + 86 },
       { input: credit, left: 20, top: mapHeight + 108 },
+      ...eventLayers,
     ])
     .png({ compressionLevel: 9 })
     .toBuffer();

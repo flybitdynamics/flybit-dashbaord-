@@ -177,6 +177,11 @@ service cloud.firestore {
     }
 
     // Purchase orders to suppliers, opened by the Finance permission.
+    // Event plans scouted on the Zone Map, before they become shows.
+    match /zonePlans/{id} {
+      allow read, create, update, delete: if can("zoneMap", "view");
+    }
+
     match /purchaseOrders/{id} {
       allow read: if can("finance", "view");
       allow create: if can("finance", "create");

@@ -9,6 +9,8 @@ export interface ZoneCheckItem {
   lon: number;
   /** 0 checks the point alone; otherwise a ring of points this far out too, in metres. */
   radius: number;
+  /** When it was checked. */
+  checkedAt?: string;
   status: CheckStatus;
   zone?: Zone;
   details?: string[];

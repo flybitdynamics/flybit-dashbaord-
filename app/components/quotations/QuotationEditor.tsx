@@ -12,7 +12,11 @@ import {
   emptyRow,
   quotationFromShow,
   quotationPdfName,
+  showFromQuotation,
 } from "../../lib/quotations";
+import { upsertShow } from "../../lib/store";
+import { useAuth } from "../AuthProvider";
+import { MoveToShowDialog } from "./MoveToShowDialog";
 import { Client, Settings, Show, formatDate, isOpen } from "../../lib/types";
 import { QuotationSheet } from "./QuotationSheet";
 
@@ -64,6 +68,9 @@ export function QuotationEditor({
   const [zoom, setZoom] = useState(fitToWindow);
   const [dirty, setDirty] = useState(!quotation);
   const [problem, setProblem] = useState<string | null>(null);
+  const [moving, setMoving] = useState<Omit<Show, "id"> | null>(null);
+  const { can } = useAuth();
+  const linkedShow = draft.showId ? shows.find((s) => s.id === draft.showId) : undefined;
 
   /* A quotation is for work not yet booked, so open shows come first. */
   const quotable = [...shows].sort((a, b) => {
@@ -116,6 +123,27 @@ export function QuotationEditor({
     setDirty(false);
   }
 
+  /** The client confirmed: make the show from this quotation, then mark the
+   *  quotation Accepted and link it to the new show. */
+  function startMove() {
+    if (!draft.to.trim()) {
+      setProblem("Say who it is for — click under “To,” — before moving it to Shows.");
+      return;
+    }
+    const client = clients.find((c) => c.id === draft.clientId) ?? null;
+    setMoving(showFromQuotation(draft, client));
+  }
+
+  function createShow(show: Omit<Show, "id">) {
+    const showId = upsertShow(show, null);
+    const next = { ...draft, showId, status: "accepted" as QuotationStatus, clientId: draft.clientId || show.clientId };
+    setDraft(next);
+    setMoving(null);
+    onSave(next, quotation?.id ?? null);
+    setDirty(false);
+    setProblem(null);
+  }
+
   /** The print dialog names the PDF from the page title. */
   async function printPdf() {
     // The attached pages must have loaded, or they print blank.
@@ -145,6 +173,9 @@ export function QuotationEditor({
 
   const overlay = (
     <div className="print-root fixed inset-0 z-50 flex flex-col bg-neutral-200/90">
+      {moving && (
+        <MoveToShowDialog number={draft.number} initial={moving} onCreate={createShow} onCancel={() => setMoving(null)} />
+      )}
       <div className="inv-noprint flex flex-wrap items-center gap-2 border-b border-neutral-200 bg-white px-3 py-2">
         <button type="button" onClick={close} aria-label="Close" className={bar}>
           ←
@@ -204,6 +235,26 @@ export function QuotationEditor({
                 </option>
               ))}
             </select>
+
+            {linkedShow ? (
+              <span
+                title="This quotation is linked to a show — see it on the Shows page"
+                className="rounded-md bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200"
+              >
+                In Shows ✓
+              </span>
+            ) : (
+              can("shows", "create") && (
+                <button
+                  type="button"
+                  onClick={startMove}
+                  title="The client confirmed? Create the show from this quotation"
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
+                >
+                  Move to Show
+                </button>
+              )
+            )}
 
             <button
               type="button"

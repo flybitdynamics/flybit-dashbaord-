@@ -5,7 +5,7 @@
  *  benefits and the confidentiality note. Every printed value is editable
  *  on the page; the rows can be added to and taken away. */
 
-import { Client, Show, formatDate, todayISO } from "./types";
+import { Client, Show, emptyShow, formatDate, todayISO } from "./types";
 
 export type QuotationStatus = "draft" | "sent" | "accepted" | "declined" | "expired";
 
@@ -239,5 +239,51 @@ export function quotationFromShow(
       },
       { ...emptyRow("row-2"), description: "Show Length:\nformations -" },
     ],
+  };
+}
+
+/** "₹ 3,00,000" or "300000/-" → 300000; anything with words in it → null. */
+function amountOf(price: string): number | null {
+  const m = price.trim().match(/^(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(?:\/-)?(?:\s*\+\s*gst)?$/i);
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+/** A show filled in from a quotation the client has confirmed: who it is
+ *  for, the venue, drones and price, with the quotation's lines in the notes.
+ *  The date and time aren't on a quotation, so they are asked for. */
+export function showFromQuotation(q: Omit<Quotation, "id">, client: Client | null): Omit<Show, "id"> {
+  const base = emptyShow();
+  const toLines = q.to.split("\n").map((l) => l.trim()).filter(Boolean);
+  // "Drone show price for Empire Party Plot" → "Empire Party Plot"
+  const forPart = q.priceHeading.match(/\bfor\s+(.+)$/i)?.[1] ?? "";
+  const inPart = forPart.match(/\bin\s+([^,]+)$/i)?.[1]?.trim() ?? "";
+  const venue = forPart
+    .replace(/\bin\s+[^,]+$/i, "")
+    .replace(/\b\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\b/, "")
+    .trim();
+  const texts = q.rows.map((r) => `${r.description} ${r.price}`).join(" ");
+  const drones = Number(texts.match(/(\d{2,4})\s*drones?\b/i)?.[1] ?? 0);
+  const prices = q.rows.map((r) => amountOf(r.price)).filter((n): n is number => n != null);
+  const lines = q.rows
+    .filter((r) => r.description.trim() || r.price.trim())
+    .map((r) => `${r.serial ? `${r.serial}. ` : ""}${r.description.replace(/\n/g, " ")}${r.price.trim() ? ` — ${r.price.replace(/\n/g, " ")}` : ""}`);
+
+  return {
+    ...base,
+    showStatus: "confirmed",
+    clientId: client?.id ?? q.clientId ?? "",
+    client: client?.name || toLines[0] || "",
+    contactName: client?.contactName ?? "",
+    contactPhone: client?.contactPhone ?? "",
+    state: client?.state || base.state,
+    location: inPart || client?.city || "",
+    area: venue,
+    venueAddress: toLines.slice(1).join(", "),
+    bookingDate: todayISO(),
+    droneCount: Number.isFinite(drones) ? drones : 0,
+    showAmount: prices.reduce((a, b) => a + b, 0),
+    notes: [`From quotation ${q.number}${q.date ? ` (${formatDate(q.date)})` : ""}:`, ...lines, q.taxNote, q.scopeNote].filter(Boolean).join("\n"),
   };
 }
